@@ -20,11 +20,11 @@ const submitting = ref(false)
 
 const stats = computed(() => {
   const projects = projectStore.state.projects
+  const cells = projects.reduce((sum, project) => sum + project.width * project.height, 0)
   return {
     total: projects.length,
-    generated: projects.filter((project) => project.mode === 'random').length,
-    blank: projects.filter((project) => project.mode !== 'random').length,
-    cells: projects.reduce((sum, project) => sum + project.width * project.height, 0),
+    cells,
+    averageSize: projects.length ? Math.round(Math.sqrt(cells / projects.length)) : 0,
   }
 })
 
@@ -42,7 +42,7 @@ const visibleProjects = computed(() => {
 
   const sorted = [...list]
   if (sortBy.value === 'created') {
-    sorted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+    sorted.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
   } else if (sortBy.value === 'name') {
     sorted.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
   }
@@ -72,25 +72,34 @@ function openGeneration(project) {
   router.push({ path: '/create', query: { projectId: project.id } })
 }
 
-function handleSubmit(payload) {
+async function handleSubmit(payload) {
   submitting.value = true
 
-  if (dialogMode.value === 'edit' && editingProject.value) {
-    projectStore.updateProject(editingProject.value.id, {
+  try {
+    if (dialogMode.value === 'edit' && editingProject.value) {
+      await projectStore.updateProject(editingProject.value.id, {
+        name: payload.name,
+        description: payload.description,
+      })
+      ElMessage.success('项目信息已更新')
+      dialogVisible.value = false
+      return
+    }
+
+    const project = await projectStore.createProject({
       name: payload.name,
       description: payload.description,
+      width: payload.width,
+      height: payload.height,
     })
-    submitting.value = false
     dialogVisible.value = false
-    ElMessage.success('项目信息已更新')
-    return
+    ElMessage.success(`项目「${project.name}」已创建，请配置地图生成参数`)
+    router.push({ path: '/create', query: { projectId: project.id } })
+  } catch (error) {
+    ElMessage.error(`操作失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    submitting.value = false
   }
-
-  const project = projectStore.createProject(payload)
-  submitting.value = false
-  dialogVisible.value = false
-  ElMessage.success(`项目「${project.name}」已创建，请配置地图生成参数`)
-  router.push({ path: '/create', query: { projectId: project.id } })
 }
 
 async function handleRemove(project) {
@@ -109,8 +118,21 @@ async function handleRemove(project) {
     return
   }
 
-  projectStore.deleteProject(project.id)
-  ElMessage.success('项目已删除')
+  try {
+    await projectStore.deleteProject(project.id)
+    ElMessage.success('项目已删除')
+  } catch (error) {
+    ElMessage.error(`删除失败：${error?.message || '请稍后重试'}`)
+  }
+}
+
+async function handleCopy(project) {
+  try {
+    const copy = await projectStore.copyProject(project.id)
+    ElMessage.success(`已复制为「${copy.name}」`)
+  } catch (error) {
+    ElMessage.error(`复制失败：${error?.message || '请稍后重试'}`)
+  }
 }
 
 function handleCreateFromQuery() {
@@ -121,7 +143,10 @@ function handleCreateFromQuery() {
 }
 
 watch(() => route.query.create, handleCreateFromQuery)
-onMounted(handleCreateFromQuery)
+onMounted(async () => {
+  await projectStore.fetchProjects()
+  handleCreateFromQuery()
+})
 </script>
 
 <template>
@@ -161,19 +186,26 @@ onMounted(handleCreateFromQuery)
             <strong class="wf-mono">{{ stats.total }}</strong>
           </div>
           <div class="stat">
-            <span>已生成地形</span>
-            <strong class="wf-mono">{{ stats.generated }}</strong>
-          </div>
-          <div class="stat">
-            <span>空白底图</span>
-            <strong class="wf-mono">{{ stats.blank }}</strong>
-          </div>
-          <div class="stat">
             <span>累计格数</span>
             <strong class="wf-mono">{{ formatNumber(stats.cells) }}</strong>
           </div>
+          <div class="stat">
+            <span>平均边长</span>
+            <strong class="wf-mono">{{ stats.averageSize || '—' }}</strong>
+          </div>
         </div>
       </section>
+
+      <el-alert
+        v-if="projectStore.state.error"
+        class="load-error"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="projectStore.state.error"
+      >
+        <el-button size="small" @click="projectStore.fetchProjects()">重新加载</el-button>
+      </el-alert>
 
       <section class="toolbar">
         <el-input
@@ -194,7 +226,7 @@ onMounted(handleCreateFromQuery)
         <span class="toolbar__count">共 {{ visibleProjects.length }} 个项目</span>
       </section>
 
-      <section v-if="visibleProjects.length" class="project-grid">
+      <section v-if="visibleProjects.length" v-loading="projectStore.state.loading" class="project-grid">
         <ProjectCard
           v-for="project in visibleProjects"
           :key="project.id"
@@ -202,11 +234,12 @@ onMounted(handleCreateFromQuery)
           @open="openEditor(project)"
           @generate="openGeneration(project)"
           @edit="openEditDialog(project)"
+          @copy="handleCopy(project)"
           @remove="handleRemove(project)"
         />
       </section>
 
-      <section v-else class="empty">
+      <section v-else-if="!projectStore.state.loading && !projectStore.state.error" class="empty">
         <div class="empty__art">
           <svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
             <path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z" />
@@ -379,6 +412,11 @@ onMounted(handleCreateFromQuery)
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 18px;
+  min-height: 160px;
+}
+
+.load-error {
+  margin-bottom: 16px;
 }
 
 .empty {

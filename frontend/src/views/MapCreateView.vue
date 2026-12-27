@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AppBrand from '@/components/common/AppBrand.vue'
@@ -14,31 +14,58 @@ import {
   validateMapSize,
 } from '@/constants/generation'
 import { projectStore } from '@/stores/projectStore'
-import { delay, formatNumber, hashHue } from '@/utils/format'
+import { fetchMap, generateMap, saveMap } from '@/services/mapService'
+import { formatNumber, hashHue } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
 
-const initialProject = projectStore.getProject(route.query.projectId) || null
-const currentProject = ref(initialProject)
+const currentProject = ref(null)
+const loadingProject = ref(false)
+const generating = ref(false)
 
 const form = reactive({
-  name: initialProject?.name ?? '',
-  description: initialProject?.description ?? '',
-  width: initialProject?.width ?? 256,
-  height: initialProject?.height ?? 256,
+  name: '',
+  description: '',
+  width: 256,
+  height: 256,
   mode: 'random',
-  seed: initialProject?.seed ?? DEFAULT_GENERATION.seed,
-  params: { ...DEFAULT_GENERATION, ...(initialProject?.params || {}) },
+  seed: DEFAULT_GENERATION.seed,
+  params: { ...DEFAULT_GENERATION },
 })
 
-const generating = ref(false)
+onMounted(async () => {
+  const projectId = route.query.projectId
+  if (!projectId) return
+
+  loadingProject.value = true
+  try {
+    const project = await projectStore.fetchProject(projectId)
+    currentProject.value = project
+    form.name = project.name
+    form.description = project.description || ''
+    form.width = project.width
+    form.height = project.height
+
+    const payload = await fetchMap(project.map_id)
+    const generation = payload.map_data.generation || {}
+    if (generation.mode) form.mode = generation.mode
+    if (generation.seed !== null && generation.seed !== undefined) {
+      form.seed = generation.seed
+    }
+    form.params = { ...DEFAULT_GENERATION, ...(generation.parameters || {}) }
+  } catch (error) {
+    ElMessage.error(`项目加载失败：${error?.message || '请确认后端服务已启动'}`)
+  } finally {
+    loadingProject.value = false
+  }
+})
 
 const isRandom = computed(() => form.mode === 'random')
 const cellCount = computed(() => totalCells(Number(form.width), Number(form.height)))
 const sizeError = computed(() => validateMapSize(Number(form.width), Number(form.height)))
 const cellRatio = computed(() => Math.min(100, Math.round((cellCount.value / MAP_LIMITS.maxCells) * 100)))
-const previewHue = computed(() => currentProject.value?.hue ?? hashHue(form.name || 'new world'))
+const previewHue = computed(() => hashHue(currentProject.value?.name ?? form.name ?? 'new world'))
 const projectName = computed(() => (currentProject.value?.name ?? form.name) || '未命名项目')
 
 const summaryRows = computed(() => [
@@ -80,36 +107,40 @@ async function handleGenerate() {
   }
 
   generating.value = true
-  // UI 阶段模拟生成耗时，后续替换为 POST /maps/{id}/generate
-  await delay(950)
 
-  let project = currentProject.value
-  if (project) {
-    project = projectStore.updateProject(project.id, {
+  try {
+    let project = currentProject.value
+    if (!project) {
+      project = await projectStore.createProject({
+        name: form.name.trim(),
+        description: form.description.trim(),
+        width: Number(form.width),
+        height: Number(form.height),
+      })
+      currentProject.value = project
+    }
+
+    const generationParams = { ...form.params }
+    delete generationParams.seed
+    const candidate = await generateMap(project.map_id, {
       width: Number(form.width),
       height: Number(form.height),
       mode: form.mode,
-      seed: isRandom.value ? Number(form.seed) : null,
-      params: { ...form.params },
-      features: projectStore.buildDefaultFeatures(Number(form.width), Number(form.height)),
+      seed: isRandom.value ? Number(form.seed) : DEFAULT_GENERATION.seed,
+      ...(isRandom.value ? generationParams : {}),
     })
-  } else {
-    project = projectStore.createProject({
-      name: form.name.trim(),
-      description: form.description.trim(),
-      width: Number(form.width),
-      height: Number(form.height),
-      mode: form.mode,
-      seed: isRandom.value ? Number(form.seed) : null,
-      params: { ...form.params },
-    })
+
+    // 生成接口只返回候选地图，用户点击生成即视为确认，立即保存到数据库
+    await saveMap(project.map_id, candidate.map_data)
+    ElMessage.success(
+      isRandom.value ? `已按种子 ${form.seed} 生成并保存地图` : '空白底图已保存',
+    )
+    router.push(`/editor/${project.id}`)
+  } catch (error) {
+    ElMessage.error(`地图生成失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    generating.value = false
   }
-
-  generating.value = false
-  ElMessage.success(
-    isRandom.value ? `已按种子 ${form.seed} 生成地图，进入编辑器继续打磨` : '空白底图已创建',
-  )
-  router.push(`/editor/${project.id}`)
 }
 </script>
 
@@ -137,7 +168,7 @@ async function handleGenerate() {
     </header>
 
     <main class="create-main">
-      <div class="create-layout">
+      <div class="create-layout" v-loading="loadingProject">
         <div class="create-form">
           <div class="page-head">
             <span class="wf-kicker">地图创建</span>

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import EditorToolbar from '@/components/editor/EditorToolbar.vue'
@@ -8,29 +8,40 @@ import MapCanvas from '@/components/editor/MapCanvas.vue'
 import InspectorPanel from '@/components/editor/InspectorPanel.vue'
 import EditorStatusBar from '@/components/editor/EditorStatusBar.vue'
 import AiAssistantDialog from '@/components/editor/AiAssistantDialog.vue'
-import { projectStore } from '@/stores/projectStore'
 import { editorStore as store } from '@/stores/editorStore'
-import { EDITOR_TOOLS, TOOL_MAP } from '@/constants/tools'
+import { EDITOR_TOOLS } from '@/constants/tools'
 
 const route = useRoute()
 const router = useRouter()
 
 const aiVisible = ref(false)
-const project = computed(() => projectStore.getProject(route.params.projectId))
+const loading = ref(true)
+const missing = ref(false)
+const state = store.state
 
-watch(
-  () => project.value,
-  (value) => {
-    if (value) store.load(value)
-  },
-  { immediate: true },
-)
+async function loadProject(projectId) {
+  loading.value = true
+  missing.value = false
+  try {
+    await store.loadProject(projectId)
+  } catch (error) {
+    if (error?.status === 404) {
+      missing.value = true
+    } else {
+      ElMessage.error(`项目加载失败：${error?.message || '请确认后端服务已启动'}`)
+      missing.value = true
+    }
+  } finally {
+    loading.value = false
+  }
+}
 
 watch(
   () => route.params.projectId,
-  () => {
-    if (project.value) store.load(project.value)
+  (projectId) => {
+    if (projectId) loadProject(projectId)
   },
+  { immediate: true },
 )
 
 async function handleBack() {
@@ -46,56 +57,20 @@ async function handleBack() {
       cancelButtonText: '放弃修改',
       type: 'warning',
     })
-    await store.save()
-    ElMessage.success('地图已保存')
-    router.push('/projects')
   } catch (action) {
     if (action === 'cancel') {
       router.push('/projects')
     }
-  }
-}
-
-function handlePaint({ x, y, tool }) {
-  const meta = TOOL_MAP[tool]
-  store.recordEdit(`${meta?.label ?? '地形'} 绘制 (${x}, ${y})`)
-}
-
-function handlePlaceMarker({ x, y }) {
-  const feature = store.addMarker(x, y)
-  ElMessage({
-    type: 'success',
-    message: `已在 (${x}, ${y}) 放置「${feature.name}」`,
-    duration: 1600,
-    grouping: true,
-  })
-}
-
-function findFeatureAt(x, y) {
-  const threshold = Math.max(4, Math.round(store.state.width / 64))
-  for (const feature of store.state.features) {
-    const coordinates = feature.geometry?.coordinates ?? []
-    for (const point of coordinates) {
-      if (Math.hypot(point[0] - x, point[1] - y) <= threshold) {
-        return feature
-      }
-    }
-  }
-  return null
-}
-
-function handleSelectAt({ x, y }) {
-  const feature = findFeatureAt(x, y)
-  if (!feature) {
-    ElMessage({ type: 'info', message: '此处没有可选择的要素，试试点击河流或城市标记', duration: 1600, grouping: true })
     return
   }
-  store.selectFeature(feature.id)
-  ElMessage({ type: 'success', message: `已选中要素「${feature.name}」`, duration: 1400, grouping: true })
-}
 
-function handleRiverClick() {
-  ElMessage({ type: 'info', message: '河流绘制将在 P1 版本提供', duration: 1600, grouping: true })
+  try {
+    await store.save()
+    ElMessage.success('地图已保存')
+    router.push('/projects')
+  } catch (error) {
+    ElMessage.error(`保存失败：${error?.message || '请稍后重试'}`)
+  }
 }
 
 async function handleRegenerate() {
@@ -130,8 +105,12 @@ async function saveWithToast() {
     ElMessage.info('当前没有需要保存的修改')
     return
   }
-  await store.save()
-  ElMessage.success('地图已保存')
+  try {
+    await store.save()
+    ElMessage.success('地图已保存')
+  } catch (error) {
+    ElMessage.error(`保存失败：${error?.message || '请稍后重试'}`)
+  }
 }
 
 async function onKeydown(event) {
@@ -190,26 +169,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="project" class="editor">
-    <EditorToolbar @back="handleBack" @ai="aiVisible = true" />
-
-    <div class="editor__body">
-      <ToolPalette />
-      <MapCanvas
-        :hue="project.hue"
-        @paint="handlePaint"
-        @place-marker="handlePlaceMarker"
-        @select-at="handleSelectAt"
-        @river-click="handleRiverClick"
-      />
-      <InspectorPanel @regenerate="handleRegenerate" />
+  <div v-if="loading" class="editor-missing">
+    <div class="editor-missing__card">
+      <h1>正在加载项目…</h1>
+      <p>正在读取项目信息与已保存的地图数据。</p>
     </div>
-
-    <EditorStatusBar />
-    <AiAssistantDialog v-model="aiVisible" :project-name="store.state.projectName" />
   </div>
 
-  <div v-else class="editor-missing">
+  <div v-else-if="missing" class="editor-missing">
     <div class="editor-missing__card">
       <span class="editor-missing__icon">
         <el-icon :size="22"><WarnTriangleFilled /></el-icon>
@@ -218,6 +185,19 @@ onBeforeUnmount(() => {
       <p>项目可能已被删除，或链接中的项目 ID 不正确。</p>
       <el-button type="primary" @click="router.push('/projects')">返回项目管理</el-button>
     </div>
+  </div>
+
+  <div v-else class="editor">
+    <EditorToolbar @back="handleBack" @ai="aiVisible = true" />
+
+    <div class="editor__body">
+      <ToolPalette />
+      <MapCanvas />
+      <InspectorPanel @regenerate="handleRegenerate" />
+    </div>
+
+    <EditorStatusBar />
+    <AiAssistantDialog v-model="aiVisible" :project-name="state.projectName" />
   </div>
 </template>
 
@@ -297,7 +277,7 @@ onBeforeUnmount(() => {
   .editor {
     --wf-inspector: 278px;
     --wf-tool-panel: 180px;
-    --wf-tool-rail: 64px;
+    --wf-tool-rail: 72px;
   }
 }
 </style>

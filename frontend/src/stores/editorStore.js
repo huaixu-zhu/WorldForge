@@ -1,7 +1,7 @@
-import { computed, reactive } from 'vue'
+import { computed, markRaw, reactive } from 'vue'
 import { TOOL_MAP } from '@/constants/tools'
 import { projectStore } from './projectStore'
-import { delay } from '@/utils/format'
+import { fetchMap, saveMap } from '@/services/mapService'
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value))
@@ -10,12 +10,19 @@ function clone(value) {
 const state = reactive({
   loaded: false,
   projectId: '',
+  mapId: '',
   projectName: '',
   width: 0,
   height: 0,
   seed: null,
   mode: 'blank',
   params: {},
+
+  // MapDocument 视为渲染与编辑的权威数据，使用 markRaw 避免 Vue 深度代理大数组
+  document: null,
+  docLoading: false,
+  docError: '',
+
   layers: [],
   features: [],
 
@@ -31,6 +38,7 @@ const state = reactive({
 
   dirty: false,
   saving: false,
+  saveError: '',
   lastSavedAt: null,
   lastAction: '',
   historyIndex: 0,
@@ -46,25 +54,35 @@ const selectedFeature = computed(
 const zoomLabel = computed(() => `${state.zoom}%`)
 const statusLabel = computed(() => {
   if (state.saving) return '保存中'
+  if (state.saveError) return '保存失败'
   return state.dirty ? '未保存' : '已保存'
 })
 const statusTone = computed(() => {
   if (state.saving) return 'saving'
+  if (state.saveError) return 'dirty'
   return state.dirty ? 'dirty' : 'saved'
 })
 
-function load(project) {
+/**
+ * 从后端加载项目与地图，打开项目即恢复完整地图状态。
+ * 项目不存在时抛出异常（由页面展示 404），地图读取失败则写入 docError。
+ */
+async function loadProject(projectId) {
   Object.assign(state, {
     loaded: true,
-    projectId: project.id,
-    projectName: project.name,
-    width: project.width,
-    height: project.height,
-    seed: project.seed,
-    mode: project.mode,
-    params: { ...(project.params || {}) },
-    layers: clone(project.layers || []),
-    features: clone(project.features || []),
+    projectId,
+    mapId: '',
+    projectName: '',
+    width: 0,
+    height: 0,
+    seed: null,
+    mode: 'blank',
+    params: {},
+    document: null,
+    docLoading: true,
+    docError: '',
+    layers: [],
+    features: [],
     toolKey: 'brush',
     activeTerrain: 'plain',
     brushSize: 3,
@@ -75,18 +93,98 @@ function load(project) {
     activeLayerId: 'layer-terrain',
     dirty: false,
     saving: false,
-    lastSavedAt: project.updatedAt,
+    saveError: '',
+    lastSavedAt: null,
     lastAction: '',
     historyIndex: 0,
     historyLength: 0,
   })
+
+  try {
+    const project = await projectStore.fetchProject(projectId)
+    Object.assign(state, {
+      projectName: project.name,
+      mapId: project.map_id,
+      width: project.width,
+      height: project.height,
+      lastSavedAt: project.updated_at,
+    })
+
+    try {
+      const payload = await fetchMap(project.map_id)
+      applyDocument(payload.map_data)
+      state.lastSavedAt = payload.updated_at
+    } catch (error) {
+      console.error('[WorldForge] 地图数据加载失败', error)
+      state.docError = error?.message || '地图数据加载失败'
+    }
+
+    return project
+  } finally {
+    state.docLoading = false
+  }
 }
 
-function recordEdit(label) {
-  state.historyLength = state.historyIndex + 1
-  state.historyIndex = state.historyLength
+/** 地图加载失败后的重试入口 */
+async function loadDocument() {
+  if (!state.mapId || state.docLoading) return
+
+  state.docLoading = true
+  state.docError = ''
+
+  try {
+    const payload = await fetchMap(state.mapId)
+    applyDocument(payload.map_data)
+    state.lastSavedAt = payload.updated_at
+  } catch (error) {
+    console.error('[WorldForge] 地图数据加载失败', error)
+    state.docError = error?.message || '地图数据加载失败'
+  } finally {
+    state.docLoading = false
+  }
+}
+
+function applyDocument(document) {
+  if (!document || !Array.isArray(document.cells)) {
+    state.docError = '地图数据结构不完整，无法渲染'
+    return
+  }
+
+  state.document = markRaw(document)
+  state.width = document.width
+  state.height = document.height
+  state.seed = document.generation?.seed ?? state.seed
+  state.mode = document.generation?.mode ?? state.mode
+  state.params = { ...(document.generation?.parameters || state.params) }
+  state.layers = Array.isArray(document.layers) ? clone(document.layers) : state.layers
+  state.features = Array.isArray(document.features) ? clone(document.features) : []
+  state.selectedFeatureId = null
+  state.cursor = { x: null, y: null }
+  state.zoom = 100
+  state.historyIndex = 0
+  state.historyLength = 0
+  state.dirty = false
+  state.saveError = ''
+  state.lastAction = ''
+}
+
+/** AI 工具返回的新地图直接应用到画布，标记为未保存，等待用户确认保存 */
+function applyAiDocument(document) {
+  if (!document || !Array.isArray(document.cells)) return false
+
+  state.document = markRaw(document)
+  state.width = document.width
+  state.height = document.height
+  state.seed = document.generation?.seed ?? state.seed
+  state.mode = document.generation?.mode ?? state.mode
+  state.params = { ...(document.generation?.parameters || {}) }
+  state.layers = Array.isArray(document.layers) ? clone(document.layers) : state.layers
+  state.features = Array.isArray(document.features) ? clone(document.features) : []
+  state.selectedFeatureId = null
   state.dirty = true
-  state.lastAction = label
+  state.saveError = ''
+  state.lastAction = 'AI 修改地图'
+  return true
 }
 
 function setTool(key) {
@@ -111,7 +209,10 @@ function setBrushSize(size) {
 }
 
 function setZoom(zoom) {
-  state.zoom = zoom
+  const next = Math.round(Number(zoom))
+  if (Number.isFinite(next)) {
+    state.zoom = next
+  }
 }
 
 function setCursor(x, y) {
@@ -126,45 +227,16 @@ function selectFeature(id) {
   state.selectedFeatureId = id
 }
 
-function addMarker(x, y) {
-  const count = state.features.filter((feature) => feature.type === 'marker').length + 1
-  const feature = {
-    id: `feature-marker-${Date.now().toString(36)}`,
-    type: 'marker',
-    name: `新城市 ${count}`,
-    layerId: 'layer-annotation',
-    geometry: { type: 'Point', coordinates: [[x, y]] },
-    properties: { kind: '城市', population: '—' },
-  }
-  state.features.push(feature)
-  state.selectedFeatureId = feature.id
-  recordEdit('放置城市标记')
-  return feature
-}
-
-function renameFeature(id, name) {
-  const feature = state.features.find((item) => item.id === id)
-  if (!feature || feature.name === name) return
-  feature.name = name
-  recordEdit('重命名地图要素')
-}
-
-function removeFeature(id) {
-  const index = state.features.findIndex((feature) => feature.id === id)
-  if (index === -1) return false
-  state.features.splice(index, 1)
-  if (state.selectedFeatureId === id) {
-    state.selectedFeatureId = null
-  }
-  recordEdit('删除地图要素')
-  return true
+function markDirty() {
+  state.dirty = true
+  state.saveError = ''
 }
 
 function toggleLayerVisibility(id) {
   const layer = state.layers.find((item) => item.id === id)
   if (!layer) return null
   layer.visible = !layer.visible
-  state.dirty = true
+  markDirty()
   return layer
 }
 
@@ -172,7 +244,7 @@ function toggleLayerLock(id) {
   const layer = state.layers.find((item) => item.id === id)
   if (!layer) return null
   layer.locked = !layer.locked
-  state.dirty = true
+  markDirty()
   return layer
 }
 
@@ -180,17 +252,35 @@ function setLayerOpacity(id, opacity) {
   const layer = state.layers.find((item) => item.id === id)
   if (!layer) return
   layer.opacity = opacity
-  state.dirty = true
+  markDirty()
 }
 
 function setActiveLayer(id) {
   state.activeLayerId = id
 }
 
+function renameFeature(id, name) {
+  const feature = state.features.find((item) => item.id === id)
+  if (!feature) return false
+  const nextName = String(name || '').trim()
+  if (!nextName || nextName === feature.name) return false
+  feature.name = nextName
+  markDirty()
+  return true
+}
+
+function setFeatureProperty(id, key, value) {
+  const feature = state.features.find((item) => item.id === id)
+  if (!feature || !key) return false
+  feature.properties = { ...(feature.properties || {}), [key]: value }
+  markDirty()
+  return true
+}
+
 function undo() {
   if (!canUndo.value) return false
   state.historyIndex -= 1
-  state.dirty = true
+  markDirty()
   state.lastAction = '撤销'
   return true
 }
@@ -198,29 +288,66 @@ function undo() {
 function redo() {
   if (!canRedo.value) return false
   state.historyIndex += 1
-  state.dirty = true
+  markDirty()
   state.lastAction = '重做'
   return true
 }
 
-async function save() {
-  if (state.saving) return false
-  state.saving = true
-  // UI 阶段使用延时模拟保存请求，后续替换为真实 PUT /maps/{id}
-  await delay(650)
-  projectStore.updateProject(state.projectId, {
+/** 将编辑器状态同步为完整 MapDocument（cells 复用引用，不逐格拷贝） */
+function buildDocumentSnapshot() {
+  const base = state.document
+  return {
+    ...base,
+    map_id: state.mapId,
+    name: state.projectName,
     width: state.width,
     height: state.height,
-    seed: state.seed,
-    mode: state.mode,
-    params: { ...state.params },
+    generation: {
+      ...base.generation,
+      mode: state.mode,
+      seed: state.mode === 'blank' ? null : state.seed,
+      generator_version:
+        state.mode === 'blank' ? null : (base.generation?.generator_version ?? 'demo-1.0'),
+      parameters: state.mode === 'blank' ? {} : { ...state.params },
+    },
     layers: clone(state.layers),
     features: clone(state.features),
-  })
-  state.saving = false
-  state.dirty = false
-  state.lastSavedAt = new Date().toISOString()
-  return true
+  }
+}
+
+async function save() {
+  if (state.saving) return false
+  if (!state.document || !state.mapId) {
+    throw new Error('地图尚未加载完成，无法保存')
+  }
+
+  state.saving = true
+  state.saveError = ''
+
+  try {
+    const snapshot = buildDocumentSnapshot()
+    const result = await saveMap(state.mapId, snapshot)
+
+    // 同步已保存内容到编辑器状态，避免保存后重建地形纹理
+    Object.assign(state.document, {
+      name: snapshot.name,
+      width: snapshot.width,
+      height: snapshot.height,
+      generation: snapshot.generation,
+      layers: snapshot.layers,
+      features: snapshot.features,
+    })
+    state.dirty = false
+    state.lastSavedAt = result.updated_at
+    projectStore.markSaved(state.projectId, result.updated_at)
+    return true
+  } catch (error) {
+    console.error('[WorldForge] 地图保存失败', error)
+    state.saveError = error?.message || '地图保存失败'
+    throw error
+  } finally {
+    state.saving = false
+  }
 }
 
 export const editorStore = {
@@ -232,8 +359,10 @@ export const editorStore = {
   zoomLabel,
   statusLabel,
   statusTone,
-  load,
-  recordEdit,
+  loadProject,
+  loadDocument,
+  applyDocument,
+  applyAiDocument,
   setTool,
   setTerrain,
   setBrushSize,
@@ -241,14 +370,14 @@ export const editorStore = {
   setCursor,
   toggleGrid,
   selectFeature,
-  addMarker,
-  renameFeature,
-  removeFeature,
   toggleLayerVisibility,
   toggleLayerLock,
   setLayerOpacity,
   setActiveLayer,
+  renameFeature,
+  setFeatureProperty,
   undo,
   redo,
   save,
+  buildDocumentSnapshot,
 }

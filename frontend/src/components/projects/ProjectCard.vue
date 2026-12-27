@@ -1,16 +1,16 @@
 <script setup>
 import { computed } from 'vue'
 import MapPreview from '@/components/common/MapPreview.vue'
-import { formatNumber, formatRelative } from '@/utils/format'
+import { formatNumber, formatRelative, hashHue } from '@/utils/format'
 
 const props = defineProps({
   project: { type: Object, required: true },
 })
 
-const emit = defineEmits(['open', 'edit', 'remove', 'generate'])
+const emit = defineEmits(['open', 'edit', 'remove', 'generate', 'copy'])
 
 const cellCount = computed(() => formatNumber(props.project.width * props.project.height))
-const generated = computed(() => props.project.mode === 'random')
+const hue = computed(() => hashHue(props.project.name))
 
 function handleCommand(command) {
   emit(command)
@@ -20,15 +20,8 @@ function handleCommand(command) {
 <template>
   <article class="project-card">
     <button type="button" class="project-card__thumb" @click="emit('open')">
-      <MapPreview
-        :width="project.width"
-        :height="project.height"
-        :hue="project.hue"
-        :faded="!generated"
-      />
-      <span class="project-card__state" :class="{ 'is-blank': !generated }">
-        {{ generated ? '已生成地形' : '空白底图' }}
-      </span>
+      <MapPreview :width="project.width" :height="project.height" :hue="hue" />
+      <span class="project-card__state">已保存地图</span>
       <span class="project-card__overlay">
         <el-icon><EditPen /></el-icon>
         打开编辑器
@@ -53,6 +46,9 @@ function handleCommand(command) {
               <el-dropdown-item command="edit">
                 <el-icon><Setting /></el-icon>重命名
               </el-dropdown-item>
+              <el-dropdown-item command="copy">
+                <el-icon><CopyDocument /></el-icon>复制项目
+              </el-dropdown-item>
               <el-dropdown-item command="remove" divided>
                 <span class="is-danger"><el-icon><Delete /></el-icon>删除项目</span>
               </el-dropdown-item>
@@ -68,7 +64,7 @@ function handleCommand(command) {
         <i />
         <span class="wf-mono">{{ cellCount }} 格</span>
         <i />
-        <span>{{ formatRelative(project.updatedAt) }}更新</span>
+        <span>{{ formatRelative(project.updated_at) }}更新</span>
       </div>
 
       <div class="project-card__actions">

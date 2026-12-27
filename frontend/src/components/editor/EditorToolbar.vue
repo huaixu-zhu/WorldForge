@@ -1,19 +1,28 @@
 <script setup>
+import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { editorStore as store } from '@/stores/editorStore'
+import { exportMapFile } from '@/services/mapService'
+import { exportMapPng } from '@/map/exportImage'
+import { downloadBlob } from '@/utils/download'
 import { sanitizeFileName } from '@/utils/format'
 
 const emit = defineEmits(['back', 'ai'])
 
 const state = store.state
+const exporting = ref(false)
 
 async function handleSave() {
   if (!state.dirty) {
     ElMessage.info('当前没有需要保存的修改')
     return
   }
-  await store.save()
-  ElMessage.success(`「${state.projectName}」已保存`)
+  try {
+    await store.save()
+    ElMessage.success(`「${state.projectName}」已保存`)
+  } catch (error) {
+    ElMessage.error(`保存失败：${error?.message || '请稍后重试'}`)
+  }
 }
 
 function handleUndo() {
@@ -32,13 +41,33 @@ function handleRedo() {
   ElMessage.info('已重做上一步编辑')
 }
 
-function handleExport(command) {
-  const fileName = sanitizeFileName(state.projectName)
-  if (command === 'png') {
-    ElMessage.success(`正在导出 PNG 地图 · ${fileName}.png（不含编辑器界面）`)
+async function handleExport(command) {
+  if (exporting.value) return
+  if (!state.document) {
+    ElMessage.warning('地图尚未加载完成，无法导出')
     return
   }
-  ElMessage.success(`正在导出 JSON 地图文档 · ${fileName}.json（schema 1.0）`)
+
+  const fileName = sanitizeFileName(state.projectName)
+  const labels = { png: 'PNG', json: 'JSON', svg: 'SVG', geojson: 'GeoJSON' }
+  exporting.value = true
+
+  try {
+    const snapshot = store.buildDocumentSnapshot()
+    if (command === 'png') {
+      const blob = await exportMapPng(snapshot, state.layers)
+      downloadBlob(blob, `${fileName}.png`)
+    } else {
+      const { blob, filename } = await exportMapFile(state.mapId, command, snapshot)
+      downloadBlob(blob, filename || `${fileName}.${command}`)
+    }
+    ElMessage.success(`已导出 ${labels[command] || command} · ${fileName}`)
+  } catch (error) {
+    console.error('[WorldForge] 地图导出失败', error)
+    ElMessage.error(`导出失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    exporting.value = false
+  }
 }
 </script>
 
@@ -91,16 +120,15 @@ function handleExport(command) {
     </div>
 
     <div class="editor-bar__right">
-      <el-tooltip content="AI 助手将在 V2.0 提供" placement="bottom">
+      <el-tooltip content="用自然语言生成、修改或查询地图" placement="bottom">
         <el-button class="ai-btn" @click="emit('ai')">
           <el-icon class="bar-icon"><MagicStick /></el-icon>
           AI 助手
-          <span class="ai-btn__tag">V2</span>
         </el-button>
       </el-tooltip>
 
-      <el-dropdown trigger="click" placement="bottom-end" @command="handleExport">
-        <el-button>
+      <el-dropdown trigger="click" placement="bottom-end" :disabled="exporting" @command="handleExport">
+        <el-button :loading="exporting">
           <el-icon class="bar-icon"><Download /></el-icon>
           导出
           <el-icon class="el-icon--right"><ArrowDown /></el-icon>
@@ -113,7 +141,15 @@ function handleExport(command) {
             </el-dropdown-item>
             <el-dropdown-item command="json">
               <el-icon><Document /></el-icon>
-              导出 JSON 地图文档
+              导出 JSON 完整数据
+            </el-dropdown-item>
+            <el-dropdown-item command="svg">
+              <el-icon><Share /></el-icon>
+              导出 SVG 矢量地图
+            </el-dropdown-item>
+            <el-dropdown-item command="geojson">
+              <el-icon><Location /></el-icon>
+              导出 GeoJSON 要素
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -281,21 +317,5 @@ function handleExport(command) {
   display: flex;
   gap: 8px;
   align-items: center;
-}
-
-.ai-btn__tag {
-  padding: 0 4px;
-  margin-left: 4px;
-  font-size: 9px;
-  line-height: 14px;
-  color: #c0b6ff;
-  border: 1px solid rgba(109, 92, 255, 0.4);
-  border-radius: 4px;
-  background: rgba(109, 92, 255, 0.14);
-}
-
-.ai-btn:hover .ai-btn__tag {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.3);
 }
 </style>

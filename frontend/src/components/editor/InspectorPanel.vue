@@ -1,9 +1,9 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import ToolIcon from './ToolIcon.vue'
 import LayerPanel from './LayerPanel.vue'
 import GenerationPanel from './GenerationPanel.vue'
+import MapCheckPanel from './MapCheckPanel.vue'
 import { editorStore as store } from '@/stores/editorStore'
 import { formatNumber } from '@/utils/format'
 
@@ -17,6 +17,7 @@ const tabs = [
   { key: 'properties', label: '属性' },
   { key: 'layers', label: '图层' },
   { key: 'params', label: '生成参数' },
+  { key: 'check', label: '检查' },
 ]
 
 const visibleLayerCount = computed(() => state.layers.filter((layer) => layer.visible).length)
@@ -52,28 +53,6 @@ function featureSummary(feature) {
   const point = coordinates[0] ?? [0, 0]
   return `(${point[0]}, ${point[1]})`
 }
-
-function handleRename(name) {
-  if (!selected.value) return
-  store.renameFeature(selected.value.id, name.trim() || selected.value.name)
-  ElMessage.success('要素名称已更新')
-}
-
-async function handleRemove() {
-  if (!selected.value) return
-  const name = selected.value.name
-  try {
-    await ElMessageBox.confirm(`确定删除地图要素「${name}」吗？`, '删除要素', {
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  store.removeFeature(selected.value.id)
-  ElMessage.success(`已删除要素「${name}」`)
-}
 </script>
 
 <template>
@@ -100,24 +79,24 @@ async function handleRemove() {
             <span class="tag tag--accent">{{ selected.type === 'river' ? '线要素' : '点要素' }}</span>
           </div>
 
-          <div class="field">
-            <label>名称</label>
-            <el-input
-              :model-value="selected.name"
-              size="small"
-              maxlength="40"
-              @change="handleRename"
-            />
-          </div>
-
           <dl class="kv">
+            <div>
+              <dt>名称</dt>
+              <dd>
+                <el-input
+                  size="small"
+                  :model-value="selected.name"
+                  @change="(value) => store.renameFeature(selected.id, value)"
+                />
+              </dd>
+            </div>
             <div>
               <dt>要素类型</dt>
               <dd>{{ featureTypeLabel }}</dd>
             </div>
             <div>
               <dt>所属图层</dt>
-              <dd>{{ layerName(selected.layerId) }}</dd>
+              <dd>{{ layerName(selected.layer_id) }}</dd>
             </div>
             <div>
               <dt>坐标</dt>
@@ -129,14 +108,17 @@ async function handleRemove() {
             </div>
             <div v-for="(value, key) in selected.properties || {}" :key="key">
               <dt>{{ key }}</dt>
-              <dd class="wf-mono">{{ value }}</dd>
+              <dd>
+                <el-input
+                  size="small"
+                  :model-value="String(value)"
+                  @change="(next) => store.setFeatureProperty(selected.id, key, next)"
+                />
+              </dd>
             </div>
           </dl>
 
-          <el-button class="section__danger" size="small" plain @click="handleRemove">
-            <el-icon><Delete /></el-icon>
-            删除该要素
-          </el-button>
+          <p class="section__note">修改后会标记为未保存，请在顶部工具栏保存地图。</p>
         </section>
 
         <section v-else class="section">
@@ -145,7 +127,7 @@ async function handleRemove() {
           </div>
           <div class="empty-tip">
             <span class="empty-tip__icon"><ToolIcon name="select" :size="16" /></span>
-            <p>未选中任何要素。选择左侧「选择」工具后点击画布，或在下方要素列表中选择。</p>
+            <p>未选中任何要素。请在下方「地图要素」列表中选择河流或城市标记，查看其属性。</p>
           </div>
         </section>
 
@@ -210,6 +192,7 @@ async function handleRemove() {
       </template>
 
       <LayerPanel v-else-if="activeTab === 'layers'" />
+      <MapCheckPanel v-else-if="activeTab === 'check'" />
       <GenerationPanel v-else @regenerate="emit('regenerate')" />
     </div>
   </aside>
@@ -312,17 +295,6 @@ async function handleRemove() {
   background: rgba(109, 92, 255, 0.1);
 }
 
-.field {
-  margin-bottom: 10px;
-}
-
-.field label {
-  display: block;
-  margin-bottom: 5px;
-  font-size: 11px;
-  color: var(--wf-text-3);
-}
-
 .kv {
   display: grid;
   gap: 7px;
@@ -356,18 +328,11 @@ async function handleRemove() {
   white-space: nowrap;
 }
 
-.section__danger {
-  width: 100%;
-  margin-top: 12px;
-  color: var(--wf-danger) !important;
-  border-color: rgba(239, 95, 122, 0.32) !important;
-  background: rgba(239, 95, 122, 0.06) !important;
-}
-
-.section__danger:hover {
-  color: #fff !important;
-  border-color: var(--wf-danger) !important;
-  background: rgba(239, 95, 122, 0.16) !important;
+.section__note {
+  margin-top: 10px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--wf-text-4);
 }
 
 .empty-tip {

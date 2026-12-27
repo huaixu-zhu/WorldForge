@@ -100,7 +100,7 @@ function handleTool(nextTool) {
             {{
               tool.key === 'eraser'
                 ? '擦除后恢复为平原'
-                : `以「${activeTerrain.label}」绘制 ${state.brushSize} × ${state.brushSize} 区域`
+                : `笔刷 ${state.brushSize} × ${state.brushSize} 格 · ${activeTerrain.label}`
             }}
           </span>
         </div>
@@ -110,8 +110,8 @@ function handleTool(nextTool) {
         <div class="tip-card">
           <span class="tip-card__icon"><ToolIcon name="city" :size="16" /></span>
           <div>
-            <strong>在画布上点击放置标记</strong>
-            <p>城市会作为独立要素保存到「标注」图层，可在右侧属性面板重命名。</p>
+            <strong>城市标记</strong>
+            <p>演示地图中的城市标记已在画布上渲染，放置与编辑将在要素编辑阶段接入。</p>
           </div>
         </div>
         <div class="panel-row">
@@ -125,7 +125,7 @@ function handleTool(nextTool) {
           <span class="tip-card__icon"><ToolIcon name="select" :size="16" /></span>
           <div>
             <strong>选择地图要素</strong>
-            <p>点击画布上的河流或城市标记，右侧属性面板会显示对应要素。</p>
+            <p>在右侧属性面板的要素列表中点击河流或城市标记，查看对应属性。</p>
           </div>
         </div>
         <div class="panel-row">
@@ -148,7 +148,7 @@ function handleTool(nextTool) {
 
       <div class="tool-panel__foot">
         <span class="wf-dot" />
-        编辑会写入地图文档，并标记为未保存
+        已完成渲染、缩放与坐标查看；地形绘制将在下一步接入
       </div>
     </div>
   </aside>
@@ -194,8 +194,13 @@ function handleTool(nextTool) {
 }
 
 .tool-btn__label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   font-size: 10px;
+  line-height: 1.2;
   letter-spacing: 0;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

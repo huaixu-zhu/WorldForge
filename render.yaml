@@ -1,0 +1,25 @@
+# Render Blueprint：FastAPI 后端（Free 演示实例）
+# 在 Render 控制台 New > Blueprint，选择本仓库即可按此文件创建服务。
+# 注意：Free 实例不提供持久化磁盘，重启或重新部署会清空 SQLite；
+# 长期在线请改用 starter + disk，或迁移 PostgreSQL。
+services:
+  - type: web
+    name: worldforge-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.5
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_BASE_URL
+        value: https://api.deepseek.com
+      - key: DEEPSEEK_MODEL
+        value: deepseek-chat
