@@ -26,14 +26,15 @@ DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").r
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip()
 AI_REQUEST_TIMEOUT = float(os.getenv("DEEPSEEK_TIMEOUT", "60"))
 
-# 前端来源：本地默认值；部署时通过 ALLOWED_ORIGINS 以逗号分隔覆盖
+# 前端来源：本地默认值 + 当前作品集线上地址；部署时可用 ALLOWED_ORIGINS 追加
 _DEFAULT_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "https://worldforge-1.onrender.com",
 ]
 _configured_origins = [
     origin.strip().rstrip("/")
     for origin in os.getenv("ALLOWED_ORIGINS", "").split(",")
     if origin.strip()
 ]
-ALLOWED_ORIGINS = _configured_origins or _DEFAULT_ORIGINS
+ALLOWED_ORIGINS = list(dict.fromkeys([*_configured_origins, *_DEFAULT_ORIGINS]))
