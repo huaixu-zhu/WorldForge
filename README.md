@@ -7,6 +7,13 @@ WorldForge 是面向小说创作者、游戏开发者与桌面游戏创作者的
 ![地图编辑器](docs/screenshots/editor.jpg)
 ![规则检查](docs/screenshots/rules.jpg)
 
+## 在线演示
+
+- 前端：https://worldforge-1.onrender.com
+- 后端健康检查：https://worldforge-8kxc.onrender.com/api/v1/health
+
+> 当前部署在 Render Free 静态站点与 Web Service。实例冷启动可能需要几十秒；SQLite 无持久化磁盘，服务重启后数据会重置。
+
 ## 当前进度
 
 | 模块 | 状态 |
