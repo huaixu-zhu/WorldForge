@@ -1,0 +1,222 @@
+/* =========================================================
+   WorldForge 全局基础样式
+   ========================================================= */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--wf-font);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--wf-text);
+  background-color: var(--wf-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+}
+
+::selection {
+  background: rgba(109, 92, 255, 0.42);
+  color: #fff;
+}
+
+/* 滚动条 */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background-color: #2b3342;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #3b4759;
+}
+
+/* 通用工具类 */
+.wf-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--wf-text-2);
+  border: 1px solid var(--wf-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.wf-gradient-text {
+  background: linear-gradient(100deg, #b9b1ff 0%, #7d6dff 42%, #5fa2ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.wf-mono {
+  font-family: var(--wf-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wf-success);
+}
+
+/* 品牌标识 + 顶部导航（首页与项目页共用） */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand__mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: linear-gradient(140deg, #6d5cff 0%, #4b3bd6 55%, #2b2170 100%);
+  box-shadow: 0 6px 18px rgba(109, 92, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.brand__name {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.brand__badge {
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--wf-text-2);
+  border: 1px solid var(--wf-border-strong);
+  border-radius: 4px;
+}
+
+/* 页面级沉底背景光 */
+.wf-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(900px 520px at 18% -8%, rgba(109, 92, 255, 0.16), transparent 62%),
+    radial-gradient(760px 480px at 92% 4%, rgba(63, 140, 255, 0.1), transparent 60%),
+    radial-gradient(900px 700px at 60% 110%, rgba(109, 92, 255, 0.07), transparent 65%);
+}
+
+/* Element Plus 细节修正 */
+.el-button {
+  font-weight: 500;
+}
+
+.el-button + .el-button {
+  margin-left: 8px;
+}
+
+.el-button--primary {
+  --el-button-bg-color: linear-gradient(180deg, #7a69ff, #5b49f0);
+  --el-button-border-color: #6d5cff;
+  --el-button-hover-bg-color: #8474ff;
+  --el-button-hover-border-color: #8b7dff;
+  --el-button-active-bg-color: #5946e0;
+  background-image: linear-gradient(180deg, #7a69ff, #5b49f0);
+  box-shadow: 0 6px 16px rgba(109, 92, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.el-button--primary.is-disabled,
+.el-button--primary.is-disabled:hover {
+  background-image: none;
+  box-shadow: none;
+}
+
+.el-tooltip__popper {
+  font-size: 12px;
+}
+
+.el-dropdown-menu__item {
+  font-size: 13px;
+}
+
+.el-dialog {
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius-lg);
+  background: var(--wf-panel);
+  box-shadow: var(--wf-shadow-lg);
+}
+
+.el-dialog__header {
+  padding-bottom: 12px;
+  margin-right: 0;
+}
+
+.el-dialog__title {
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.el-overlay {
+  backdrop-filter: blur(2px);
+}
+
+.el-message {
+  border-color: var(--wf-border-strong);
+  background: var(--wf-panel-2);
+  box-shadow: var(--wf-shadow-md);
+}
+
+.el-message-box {
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius-lg);
+  background: var(--wf-panel);
+}
+
+.el-input__wrapper,
+.el-textarea__inner {
+  background-color: #10141a;
+}
+
+.el-slider__runway {
+  background-color: #262f3d;
+}

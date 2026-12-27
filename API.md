@@ -1,0 +1,524 @@
+# WorldForge API 接口设计文档（API）
+
+- 文档版本：1.0
+- API 版本前缀：`/api/v1`
+- 后端：FastAPI
+- 通信方式：HTTP + JSON
+- 数据库：SQLite
+
+---
+
+## 1. 通用约定
+
+### 1.1 Base URL
+
+开发环境建议：
+- 前端：`http://localhost:5173`
+- 后端：`http://127.0.0.1:8000`
+- 前端通过 Vite proxy 将 `/api` 转发到后端。
+
+API 示例均省略域名，使用 `/api/v1` 前缀。
+
+### 1.2 数据格式
+
+- 请求体：`application/json`
+- 普通响应：`application/json`
+- PNG 导出：`image/png` 或浏览器端 Blob 下载
+- JSON 导出：`application/json`，建议设置附件文件名。
+
+### 1.3 ID
+
+项目 ID 和地图 ID 使用 UUID 字符串。由后端生成，不由前端自行拼接。
+
+### 1.4 坐标
+
+地图逻辑坐标以格为单位，左上角为原点，X 向右、Y 向下。栅格索引：`index = y * width + x`。这些坐标不是屏幕像素，也不是经纬度。
+
+### 1.5 统一成功响应
+
+单对象接口示例：
+
+```json
+{
+  "data": {
+    "id": "uuid",
+    "name": "新世界"
+  }
+}
+```
+
+列表接口示例：
+
+```json
+{
+  "data": [],
+  "meta": {
+    "total": 0
+  }
+}
+```
+
+文件下载接口直接返回文件内容，不包装 `data`。
+
+### 1.6 统一错误响应
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "请求参数不合法",
+    "details": [
+      {
+        "field": "width",
+        "message": "地图宽度必须在允许范围内"
+      }
+    ]
+  }
+}
+```
+
+常见 HTTP 状态码：
+- `400`：业务请求不合法。
+- `404`：项目或地图不存在。
+- `422`：Pydantic 请求校验失败。
+- `500`：未预期的服务端错误。
+
+不得将 Python 堆栈或数据库内部信息直接返回给普通用户；详细错误写入服务端日志。
+
+---
+
+## 2. 项目接口
+
+### 2.1 创建项目
+
+`POST /api/v1/projects`
+
+请求：
+
+```json
+{
+  "name": "北境大陆",
+  "description": "用于奇幻世界设定",
+  "width": 256,
+  "height": 256
+}
+```
+
+字段：
+- `name`：必填，1–80 字符。
+- `description`：可选，最多 500 字符。
+- `width`：可选，默认 256，整数。
+- `height`：可选，默认 256，整数。
+
+响应 `201 Created`：
+
+```json
+{
+  "data": {
+    "id": "project-uuid",
+    "name": "北境大陆",
+    "description": "用于奇幻世界设定",
+    "map_id": "map-uuid",
+    "width": 256,
+    "height": 256,
+    "created_at": "2026-12-27T09:00:00Z",
+    "updated_at": "2026-12-27T09:00:00Z"
+  }
+}
+```
+
+行为：
+- 后端创建项目记录。
+- 同时创建一张空白地图记录。
+- 空白地图 `generation.mode` 为 `blank`。
+- 返回项目 ID 和地图 ID。
+
+验收：
+- 创建成功后项目列表可见。
+- 数据库中 projects 和 maps 各有对应记录。
+- 非法名称或尺寸不创建任何记录。
+
+### 2.2 获取项目列表
+
+`GET /api/v1/projects`
+
+查询参数：
+- `limit`：默认 50，范围 1–100。
+- `offset`：默认 0，最小 0。
+
+响应 `200 OK`：
+
+```json
+{
+  "data": [
+    {
+      "id": "project-uuid",
+      "name": "北境大陆",
+      "description": "用于奇幻世界设定",
+      "map_id": "map-uuid",
+      "width": 256,
+      "height": 256,
+      "created_at": "2026-12-27T09:00:00Z",
+      "updated_at": "2026-12-27T09:00:00Z"
+    }
+  ],
+  "meta": {
+    "total": 1,
+    "limit": 50,
+    "offset": 0
+  }
+}
+```
+
+排序：`updated_at` 倒序。
+
+### 2.3 获取项目详情
+
+`GET /api/v1/projects/{project_id}`
+
+响应：
+
+```json
+{
+  "data": {
+    "id": "project-uuid",
+    "name": "北境大陆",
+    "description": "用于奇幻世界设定",
+    "map_id": "map-uuid",
+    "width": 256,
+    "height": 256,
+    "created_at": "2026-12-27T09:00:00Z",
+    "updated_at": "2026-12-27T09:00:00Z"
+  }
+}
+```
+
+不存在返回 `404 PROJECT_NOT_FOUND`。
+
+### 2.4 更新项目
+
+`PATCH /api/v1/projects/{project_id}`
+
+请求：
+
+```json
+{
+  "name": "北境新大陆",
+  "description": "修改后的简介"
+}
+```
+
+允许只传需要修改的字段。名称仍为 1–80 字符，简介最多 500 字符。
+
+响应返回更新后的项目摘要。不得修改地图数据。
+
+### 2.5 删除项目
+
+`DELETE /api/v1/projects/{project_id}`
+
+成功响应：`204 No Content`。
+
+行为：删除项目及其地图记录。前端必须先二次确认。不存在返回 404。
+
+---
+
+## 3. 地图接口
+
+### 3.1 获取地图
+
+`GET /api/v1/maps/{map_id}`
+
+响应：
+
+```json
+{
+  "data": {
+    "id": "map-uuid",
+    "project_id": "project-uuid",
+    "width": 256,
+    "height": 256,
+    "seed": 202601,
+    "generator_version": "1.0",
+    "map_data": {
+      "schema_version": "1.0",
+      "map_id": "map-uuid",
+      "name": "北境大陆",
+      "width": 256,
+      "height": 256,
+      "coordinate_system": {
+        "type": "grid",
+        "origin": "top_left",
+        "x_direction": "right",
+        "y_direction": "down",
+        "cell_order": "row_major"
+      },
+      "generation": {
+        "mode": "blank",
+        "seed": null,
+        "generator_version": null,
+        "parameters": {}
+      },
+      "cells": [],
+      "layers": [],
+      "features": [],
+      "style": {
+        "name": "fantasy",
+        "version": "1.0"
+      }
+    },
+    "updated_at": "2026-12-27T09:00:00Z"
+  }
+}
+```
+
+说明：以上 `cells`、`layers` 为结构展示简写。真实响应中 `cells` 必须包含 `width * height` 个格子，`layers` 必须包含默认图层。
+
+### 3.2 保存地图
+
+`PUT /api/v1/maps/{map_id}`
+
+请求：
+
+```json
+{
+  "map_data": {
+    "schema_version": "1.0",
+    "map_id": "map-uuid",
+    "name": "北境大陆",
+    "width": 4,
+    "height": 3,
+    "coordinate_system": {
+      "type": "grid",
+      "origin": "top_left",
+      "x_direction": "right",
+      "y_direction": "down",
+      "cell_order": "row_major"
+    },
+    "generation": {
+      "mode": "random",
+      "seed": 202601,
+      "generator_version": "1.0",
+      "parameters": {
+        "continent_count": 2,
+        "ocean_ratio": 0.55,
+        "mountain_density": 0.18,
+        "forest_density": 0.35,
+        "river_count": 4,
+        "lake_count": 3
+      }
+    },
+    "cells": [
+      {"elevation": 0.12, "moisture": 0.60, "terrain": "deep_ocean"},
+      {"elevation": 0.20, "moisture": 0.58, "terrain": "shallow_ocean"},
+      {"elevation": 0.52, "moisture": 0.71, "terrain": "plain"},
+      {"elevation": 0.48, "moisture": 0.80, "terrain": "forest"},
+      {"elevation": 0.10, "moisture": 0.55, "terrain": "deep_ocean"},
+      {"elevation": 0.25, "moisture": 0.60, "terrain": "shallow_ocean"},
+      {"elevation": 0.63, "moisture": 0.50, "terrain": "hill"},
+      {"elevation": 0.78, "moisture": 0.42, "terrain": "mountain"},
+      {"elevation": 0.08, "moisture": 0.52, "terrain": "deep_ocean"},
+      {"elevation": 0.44, "moisture": 0.48, "terrain": "plain"},
+      {"elevation": 0.88, "moisture": 0.30, "terrain": "high_mountain"},
+      {"elevation": 0.35, "moisture": 0.22, "terrain": "desert"}
+    ],
+    "layers": [],
+    "features": [],
+    "style": {"name": "fantasy", "version": "1.0"}
+  }
+}
+```
+
+注意：此处以 4 × 3 地图展示完整 12 格数组。正式请求中数组数量必须等于 `width * height`，并应包含完整的坐标系统、默认图层等字段。
+
+响应：
+
+```json
+{
+  "data": {
+    "map_id": "map-uuid",
+    "width": 4,
+    "height": 3,
+    "updated_at": "2026-12-27T09:30:00Z",
+    "saved": true
+  }
+}
+```
+
+校验：
+- 路径 map_id 必须存在。
+- `map_data.map_id` 必须与路径 ID 一致。
+- 地图尺寸与数组长度一致。
+- 地形类型、数值范围、图层 ID 和要素坐标合法。
+- 保存使用事务；失败不得覆盖原数据。
+- 保存成功时同步更新 maps 和 projects 的 `updated_at`。
+
+### 3.3 生成地图
+
+`POST /api/v1/maps/{map_id}/generate`
+
+请求：
+
+```json
+{
+  "width": 256,
+  "height": 256,
+  "seed": 202601,
+  "continent_count": 2,
+  "ocean_ratio": 0.55,
+  "mountain_density": 0.18,
+  "forest_density": 0.35,
+  "river_count": 4,
+  "lake_count": 3
+}
+```
+
+参数约束：
+- `width`、`height`：64–1024，整数，总格数不得超过 262144。
+- `seed`：0–2147483647。
+- `continent_count`：1–8。
+- `ocean_ratio`：0.20–0.85。
+- `mountain_density`：0–0.60。
+- `forest_density`：0–1。
+- `river_count`、`lake_count`：0–20。
+
+响应 `200 OK`：
+
+```json
+{
+  "data": {
+    "map_id": "map-uuid",
+    "map_data": {
+      "schema_version": "1.0",
+      "map_id": "map-uuid",
+      "name": "北境大陆",
+      "width": 256,
+      "height": 256,
+      "coordinate_system": {
+        "type": "grid",
+        "origin": "top_left",
+        "x_direction": "right",
+        "y_direction": "down",
+        "cell_order": "row_major"
+      },
+      "generation": {
+        "mode": "random",
+        "seed": 202601,
+        "generator_version": "1.0",
+        "parameters": {}
+      },
+      "cells": [],
+      "layers": [],
+      "features": [],
+      "style": {"name": "fantasy", "version": "1.0"}
+    }
+  }
+}
+```
+
+说明：
+- 示例中的大数组仅作结构简写，真实响应必须返回完整地图数据。
+- 此接口只生成并返回候选地图，不直接覆盖数据库中的现有地图。
+- 前端预览后由用户确认，再调用 `PUT /maps/{map_id}` 保存。
+- 同样参数和 seed 必须返回相同地图数据。
+
+### 3.4 JSON 导出
+
+`GET /api/v1/maps/{map_id}/export/json`
+
+响应：
+- `Content-Type: application/json`
+- `Content-Disposition: attachment; filename="map-name.json"`
+- Body：完整 `MapDocument` JSON。
+
+导出的是数据库中最近一次保存的版本。若前端存在未保存编辑，应提示先保存，或明确标记导出的是已保存版本。
+
+---
+
+## 4. PNG 导出约定
+
+V1.0 推荐由前端 PixiJS 导出地图内容，不强制增加后端 PNG 接口。
+
+前端要求：
+1. 仅渲染地图内容，不包含工具栏、属性面板和鼠标指针。
+2. 使用当前地图数据与当前地图风格。
+3. 通过浏览器下载 Blob。
+4. 文件名使用项目名称并清理非法文件名字符。
+5. 导出失败时提示用户，不得显示成功状态。
+
+如果未来决定改为后端生成 PNG，再新增 `GET /api/v1/maps/{map_id}/export/png`，并同步更新本文档。
+
+---
+
+## 5. 健康检查接口
+
+`GET /api/v1/health`
+
+响应：
+
+```json
+{
+  "data": {
+    "status": "ok",
+    "service": "worldforge-api"
+  }
+}
+```
+
+用于前端检查后端是否可用及开发人员排查服务状态。
+
+---
+
+## 6. Pydantic 模型建议
+
+建议定义以下模型（具体代码名可调整，但字段语义不能随意变化）：
+
+- `ProjectCreate`
+- `ProjectUpdate`
+- `ProjectSummary`
+- `GenerationConfig`
+- `CellData`
+- `CoordinateSystem`
+- `GenerationMetadata`
+- `LayerData`
+- `FeatureGeometry`
+- `MapFeature`
+- `MapStyle`
+- `MapDocument`
+- `MapSaveRequest`
+- `MapGenerateRequest`
+- `ApiError`
+
+所有范围、枚举和数组长度校验放在后端模型或服务层完成。不要只在 Vue 表单做校验。
+
+---
+
+## 7. API 与数据库映射
+
+| API | 数据库操作 |
+|---|---|
+| POST `/projects` | 插入 projects、maps |
+| GET `/projects` | 查询 projects + maps 摘要 |
+| GET `/projects/{id}` | 查询 projects + maps 摘要 |
+| PATCH `/projects/{id}` | 更新 projects |
+| DELETE `/projects/{id}` | 删除 projects，级联 maps |
+| GET `/maps/{id}` | 读取 maps.map_data |
+| PUT `/maps/{id}` | 校验并更新 maps.map_data |
+| POST `/maps/{id}/generate` | 生成候选 MapDocument，不写数据库 |
+| GET `/maps/{id}/export/json` | 读取已保存 map_data 并下载 |
+| GET `/health` | 返回服务状态 |
+
+---
+
+## 8. 接口验收测试清单
+
+- 创建项目后可查询到项目和地图 ID。
+- 项目列表按更新时间倒序。
+- 不存在的项目/地图返回 404。
+- 非法地图尺寸返回 422 或约定的业务错误。
+- 生成接口不会覆盖数据库中原地图。
+- 相同参数和 seed 生成相同结果。
+- 保存接口能拒绝错误的 cells 数量。
+- 保存后 GET 地图返回相同内容。
+- 删除项目后地图也不可访问。
+- JSON 导出是完整合法 JSON。
+- 健康检查能够确认 API 服务运行状态。

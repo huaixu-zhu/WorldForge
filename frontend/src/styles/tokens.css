@@ -1,0 +1,111 @@
+/* =========================================================
+   WorldForge 设计变量
+   深色专业工具风格：深灰底 + 蓝紫强调色
+   ========================================================= */
+
+:root {
+  color-scheme: dark;
+
+  /* 背景层级 */
+  --wf-bg: #0a0c10;
+  --wf-bg-soft: #0d1015;
+  --wf-surface: #12161d;
+  --wf-panel: #161b23;
+  --wf-panel-2: #1b212b;
+  --wf-elevated: #222a36;
+  --wf-hover: #252d3a;
+
+  /* 描边 */
+  --wf-border: #252d3a;
+  --wf-border-soft: #1e242f;
+  --wf-border-strong: #344052;
+
+  /* 文本 */
+  --wf-text: #e9ecf4;
+  --wf-text-2: #aab3c5;
+  --wf-text-3: #717c92;
+  --wf-text-4: #4e5869;
+
+  /* 强调色（蓝紫） */
+  --wf-accent: #6d5cff;
+  --wf-accent-strong: #8474ff;
+  --wf-blue: #3f8cff;
+  --wf-violet: #9b6bff;
+  --wf-accent-soft: rgba(109, 92, 255, 0.14);
+  --wf-accent-line: rgba(109, 92, 255, 0.4);
+  --wf-accent-glow: rgba(109, 92, 255, 0.28);
+
+  /* 语义色 */
+  --wf-success: #3ecf8e;
+  --wf-warning: #e8b34a;
+  --wf-danger: #ef5f7a;
+
+  /* 圆角与阴影 */
+  --wf-radius-xs: 4px;
+  --wf-radius-sm: 6px;
+  --wf-radius: 10px;
+  --wf-radius-lg: 16px;
+  --wf-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --wf-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.38);
+  --wf-shadow-lg: 0 28px 70px rgba(0, 0, 0, 0.5);
+
+  /* 字体 */
+  --wf-font: 'Inter', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --wf-mono: 'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
+
+  /* 编辑器尺寸 */
+  --wf-editor-header: 54px;
+  --wf-editor-status: 30px;
+  --wf-tool-rail: 78px;
+  --wf-tool-panel: 212px;
+  --wf-inspector: 322px;
+}
+
+/* Element Plus 深色主题覆盖 */
+html.dark {
+  --el-color-primary: #6d5cff;
+  --el-color-primary-light-3: #8b7dff;
+  --el-color-primary-light-5: #a79cff;
+  --el-color-primary-light-7: #c4bcff;
+  --el-color-primary-light-8: #d3cdff;
+  --el-color-primary-light-9: #241f3d;
+  --el-color-primary-dark-2: #5946e0;
+
+  --el-color-success: #3ecf8e;
+  --el-color-warning: #e8b34a;
+  --el-color-danger: #ef5f7a;
+  --el-color-error: #ef5f7a;
+  --el-color-info: #7f8aa1;
+
+  --el-bg-color: #161b23;
+  --el-bg-color-page: #0a0c10;
+  --el-bg-color-overlay: #1b212b;
+
+  --el-text-color-primary: #e9ecf4;
+  --el-text-color-regular: #b6bfd2;
+  --el-text-color-secondary: #8a95ac;
+  --el-text-color-placeholder: #5c6679;
+  --el-text-color-disabled: #4b5568;
+
+  --el-border-color: #2b3342;
+  --el-border-color-light: #252d3a;
+  --el-border-color-lighter: #202633;
+  --el-border-color-extra-light: #1b212b;
+  --el-border-color-dark: #384456;
+  --el-border-color-darker: #45526680;
+
+  --el-fill-color: #232b39;
+  --el-fill-color-light: #1d2430;
+  --el-fill-color-lighter: #191f29;
+  --el-fill-color-extra-light: #151a22;
+  --el-fill-color-dark: #2a3342;
+  --el-fill-color-darker: #323c4d;
+  --el-fill-color-blank: #12161d;
+
+  --el-mask-color: rgba(5, 7, 11, 0.74);
+  --el-box-shadow-light: 0 8px 24px rgba(0, 0, 0, 0.36);
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-font-family: var(--wf-font);
+  --el-font-size-base: 13px;
+}
