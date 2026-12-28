@@ -1,5 +1,8 @@
 """天地图区域导入的离线测试：不访问真实瓦片服务。"""
 
+import base64
+from io import BytesIO
+
 from PIL import Image, ImageDraw
 
 from app.schemas.tianditu import BoundingBox
@@ -27,6 +30,17 @@ def test_choose_zoom_respects_tile_limit():
     x0, y0, x1, y1 = tianditu_service._tile_range(bbox, zoom)
     assert (x1 - x0 + 1) * (y1 - y0 + 1) <= 64
     assert 3 <= zoom <= 18
+
+
+def test_plan_region_matches_tile_range():
+    bbox = BoundingBox(west=120.0, south=30.0, east=120.05, north=30.05)
+    plan = tianditu_service.plan_region(bbox, max_tiles=64)
+    x0, y0, x1, y1 = tianditu_service._tile_range(bbox, plan["zoom"])
+    assert plan["tile_range"] == {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+    assert plan["tile_count"] == (x1 - x0 + 1) * (y1 - y0 + 1)
+    assert plan["tile_count"] <= 64
+    assert plan["crop"]["right"] > plan["crop"]["left"]
+    assert plan["crop"]["bottom"] > plan["crop"]["top"]
 
 
 def test_classify_image_separates_ocean_lake_and_land():
@@ -71,6 +85,51 @@ def test_import_region_creates_project(client, monkeypatch):
     assert imported["coordinate_system"]["cell_order"] == "row_major"
 
 
+def test_import_region_accepts_browser_image(client, monkeypatch):
+    """线上由浏览器直连天地图，后端只解析上传的拼接图。"""
+    monkeypatch.setattr(tianditu_service, "TIANDITU_KEY", "")
+
+    buffer = BytesIO()
+    sample_image(64).save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    response = client.post(
+        "/api/v1/tianditu/import",
+        json={
+            "name": "浏览器拼接导入",
+            "width": 64,
+            "height": 64,
+            "basemap": "img",
+            "bbox": {"west": 120.0, "south": 30.0, "east": 120.05, "north": 30.05},
+            "image": f"data:image/png;base64,{encoded}",
+            "zoom": 15,
+        },
+    )
+    assert response.status_code == 201, response.text
+    project = response.json()["data"]
+    imported = client.get(f"/api/v1/maps/{project['map_id']}").json()["data"]["map_data"]
+    assert imported["generation"]["mode"] == "imported"
+    assert imported["generation"]["source"]["zoom"] == 15
+    assert len(imported["cells"]) == 64 * 64
+    assert "lake" in {cell["terrain"] for cell in imported["cells"]}
+
+
+def test_import_region_rejects_bad_image(client, monkeypatch):
+    monkeypatch.setattr(tianditu_service, "TIANDITU_KEY", "")
+    response = client.post(
+        "/api/v1/tianditu/import",
+        json={
+            "width": 64,
+            "height": 64,
+            "basemap": "img",
+            "bbox": {"west": 120.0, "south": 30.0, "east": 120.05, "north": 30.05},
+            "image": "data:image/png;base64,bm90LWFuLWltYWdl",
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_IMAGE"
+
+
 def test_import_region_rejects_bad_bbox(client, monkeypatch):
     monkeypatch.setattr(tianditu_service, "TIANDITU_KEY", "test-key")
     response = client.post(
@@ -86,9 +145,17 @@ def test_import_region_rejects_bad_bbox(client, monkeypatch):
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
-def test_tianditu_status_hides_key(client, monkeypatch):
+def test_tianditu_status_reports_key_for_browser(client, monkeypatch):
+    monkeypatch.setattr(tianditu_service, "TIANDITU_KEY", "test-key")
+    body = client.get("/api/v1/tianditu/status").json()["data"]
+    assert body["configured"] is True
+    # 浏览器端 Key 本身用于前端直连，需要下发给页面；域名白名单负责防滥用
+    assert body["browser_key"] == "test-key"
+    assert {item["value"] for item in body["basemaps"]} == {"img", "vec", "ter"}
+
+
+def test_tianditu_status_hides_empty_key(client, monkeypatch):
     monkeypatch.setattr(tianditu_service, "TIANDITU_KEY", "")
     body = client.get("/api/v1/tianditu/status").json()["data"]
     assert body["configured"] is False
-    assert "test-key" not in str(body)
-    assert {item["value"] for item in body["basemaps"]} == {"img", "vec", "ter"}
+    assert body["browser_key"] == ""

@@ -234,11 +234,13 @@ POST   /api/v1/tianditu/import        框选区域像素化并创建项目
 
 - 项目页点击「天地图导入」，在 Leaflet 地图上拖拽矩形选择区域。
 - 可选卫星影像、矢量地图、地形晕渲，输出 128/256/512 像素。
-- 浏览器只请求后端 `/tianditu/tiles`，天地图 Key 保存在 `backend/.env`，不会进入前端代码。
+- 瓦片获取有两条路径：
+  - 本地开发：浏览器请求后端 `/tianditu/tiles`，由后端携带 Key 拉取瓦片。
+  - 线上部署：Render 等境外出口 IP 会被天地图 WAF 拦截（HTTP 418），因此浏览器按 `POST /tianditu/plan` 返回的拼接计划直接用浏览器端 Key 拉取瓦片，拼接降采样后把 PNG 交给 `/tianditu/import` 分类。
 - 后端在瓦片数量上限内选择最高缩放级别，拼接后降采样并分类为地形。
 - 导入结果是 `generation.mode = "imported"`，`generation.source` 保存 bbox、缩放级别、底图类型与「© 天地图」署名。
 - 天地图不提供真实高程，`elevation` 与地形是对影像颜色的近似解释；导入后可继续用编辑器或 AI 修改。
-- 需要浏览器端 Key，并在天地图控制台把 `localhost` 与线上前端域名加入白名单。
+- 需要浏览器端 Key，并在天地图控制台把线上前端域名加入白名单。浏览器端 Key 本身按天地图设计用于网页，因此 `/tianditu/status` 会把它下发给前端；防滥用依赖域名白名单。
 
 配置：
 
@@ -248,7 +250,7 @@ TIANDITU_REFERER=https://worldforge-1.onrender.com
 TIANDITU_MAX_TILES=64
 ```
 
-本机开发时若白名单只包含本地域名，把 `TIANDITU_REFERER` 改成 `http://localhost:5173`。
+`TIANDITU_REFERER` 只影响后端代理路径；本机若需要走后端代理，白名单需包含 `localhost`，或把该值改成 `http://localhost:5173`。
 
 ### 后端测试
 

@@ -483,13 +483,15 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
 
 `GET /api/v1/tianditu/status`
 
-返回是否已配置 Key 和可用底图，不返回 Key：
+返回是否已配置 Key 和可用底图：
 
 ```json
 {
   "data": {
     "configured": true,
     "provider": "tianditu",
+    "browser_key": "浏览器端Key",
+    "max_tiles": 64,
     "basemaps": [
       {"value": "img", "label": "卫星影像", "attribution": "© 天地图 卫星影像"},
       {"value": "vec", "label": "矢量地图", "attribution": "© 天地图 矢量地图"},
@@ -499,11 +501,46 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
 }
 ```
 
+- `browser_key`：天地图浏览器端 Key，供前端直连瓦片使用。该类型 Key 本身按网页用途发放，防滥用依赖天地图控制台的域名白名单。
+- `max_tiles`：单次导入允许拼接的瓦片上限。
+
+`POST /api/v1/tianditu/plan`
+
+前端自行拉取瓦片时的拼接计划，只做坐标计算，不访问天地图。
+
+请求：
+
+```json
+{
+  "bbox": {"west": 120.0, "south": 30.0, "east": 120.05, "north": 30.05},
+  "max_tiles": 64
+}
+```
+
+响应 `200 OK`：
+
+```json
+{
+  "data": {
+    "zoom": 15,
+    "tile_size": 256,
+    "tile_range": {"x0": 27306, "y0": 13514, "x1": 27311, "y1": 13519},
+    "crop": {"left": 171, "top": 2, "right": 1336, "bottom": 1348},
+    "tile_count": 36
+  }
+}
+```
+
+- `tile_range`：需要拉取的瓦片行列范围（含端点）。
+- `crop`：相对拼接画布左上角的像素裁剪框。
+- 前端按 `https://t<0-7>.tianditu.gov.cn/{layer}_w/wmts?...&tk=<browser_key>` 拉取瓦片，拼成画布后裁剪并缩放。
+
 `GET /api/v1/tianditu/tiles/{layer}/{z}/{x}/{y}`
 
 - `layer`：`img`、`vec`、`ter`。
-- 后端携带 `TIANDITU_KEY` 获取瓦片并返回图片，前端不会接触 Key。
+- 后端携带 `TIANDITU_KEY` 获取瓦片并返回图片，用于本地开发。
 - 非法图层、缩放级别或瓦片坐标返回 400；上游失败返回 502。
+- 注意：Render 等境外出口 IP 会被天地图 WAF 拦截（HTTP 418），线上请使用 `/tianditu/plan` + 浏览器直连。
 
 ### 3.6 天地图区域导入
 
@@ -517,22 +554,26 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
   "width": 256,
   "height": 256,
   "basemap": "img",
-  "bbox": {"west": 120.0, "south": 30.0, "east": 120.05, "north": 30.05}
+  "bbox": {"west": 120.0, "south": 30.0, "east": 120.05, "north": 30.05},
+  "image": "data:image/png;base64,...",
+  "zoom": 15
 }
 ```
 
 - `bbox`：WGS84 经纬度，必须满足 `west < east`、`south < north`。
 - `width` / `height`：64–512，总格数不超过 262,144。
 - `basemap`：`img` 卫星、`vec` 矢量、`ter` 地形晕渲。
+- `image`：可选。前端已拼接好的 PNG/JPEG，接受 data URL 或裸 base64，上限 8 MB。提供后后端只做像素分类，不访问天地图。
+- `zoom`：可选，记录到 `generation.source.zoom`；不传时后端按 bbox 推算。
 
 行为：
 
-- 后端在瓦片数量上限内选择最高可用缩放级别，拼接并降采样到目标尺寸。
+- 未提供 `image` 时，后端在瓦片数量上限内选择最高缩放级别，拼接并降采样到目标尺寸（要求已配置 Key）。
 - 根据颜色和明暗近似分类为地形；这不是真实高程数据。
 - 创建新项目，`generation.mode = "imported"`，并在 `generation.source` 记录天地图来源、bbox、缩放级别、底图与署名。
 - 不保存原始瓦片，只保存转换后的 MapDocument。
 
-响应 `201 Created`：结构与项目摘要一致。
+响应 `201 Created`：结构与项目摘要一致。图片无法解析返回 `400 INVALID_IMAGE`。
 
 ---
 

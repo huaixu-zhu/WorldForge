@@ -5,6 +5,8 @@ terrain 是根据像素颜色与明暗得到的近似分类，仅用于生成可
 """
 
 import asyncio
+import base64
+import binascii
 import math
 import uuid
 from collections import OrderedDict, deque
@@ -34,6 +36,7 @@ LAYER_INFO = {
 TILE_CACHE: OrderedDict[tuple[str, int, int, int], tuple[bytes, str]] = OrderedDict()
 TILE_CACHE_LIMIT = 256
 TILE_HOSTS = tuple(f"t{index}" for index in range(8))
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 
 DEEP_OCEAN = "deep_ocean"
 SHALLOW_OCEAN = "shallow_ocean"
@@ -166,6 +169,45 @@ def _crop_box(bbox, z: int, x0: int, y0: int) -> tuple[int, int, int, int]:
     top = _world_y(bbox.north) * scale - y0 * TIANDITU_TILE_SIZE
     bottom = _world_y(bbox.south) * scale - y0 * TIANDITU_TILE_SIZE
     return (round(left), round(top), round(right), round(bottom))
+
+
+def plan_region(bbox, max_tiles: int = TIANDITU_MAX_TILES) -> dict[str, Any]:
+    """计算拼接所需的缩放级别、瓦片范围与裁剪偏移，不访问天地图。
+
+    浏览器出口 IP 不受限制，线上由前端按此计划拉取瓦片，再交给后端分类。
+    """
+    z = choose_zoom(bbox, max_tiles)
+    x0, y0, x1, y1 = _tile_range(bbox, z)
+    left, top, right, bottom = _crop_box(bbox, z, x0, y0)
+    return {
+        "zoom": z,
+        "tile_size": TIANDITU_TILE_SIZE,
+        "tile_range": {"x0": x0, "y0": y0, "x1": x1, "y1": y1},
+        "crop": {"left": left, "top": top, "right": right, "bottom": bottom},
+        "tile_count": (x1 - x0 + 1) * (y1 - y0 + 1),
+    }
+
+
+def load_uploaded_image(data: str) -> Image.Image:
+    """解析前端上传的 data URL 或 base64 图片。"""
+    payload = data.strip()
+    if payload.startswith("data:"):
+        _, _, payload = payload.partition(",")
+    try:
+        raw = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError):
+        raise AppError(400, "INVALID_IMAGE", "图像数据不是合法的 base64")
+    if not raw:
+        raise AppError(400, "INVALID_IMAGE", "图像数据为空")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise AppError(400, "INVALID_IMAGE", "图像数据超过 8 MB 上限")
+    try:
+        image = Image.open(BytesIO(raw)).convert("RGB")
+    except Exception:
+        raise AppError(400, "INVALID_IMAGE", "图像数据无法解析为图片")
+    if image.width < 1 or image.height < 1:
+        raise AppError(400, "INVALID_IMAGE", "图像尺寸不合法")
+    return image
 
 
 async def _stitch_region(
@@ -333,9 +375,16 @@ def _layers() -> list[dict[str, Any]]:
 
 
 async def build_document(payload: TiandituImportRequest) -> dict[str, Any]:
-    _require_key()
     bbox = payload.bbox
-    image, zoom = await _stitch_region(payload.basemap, bbox, payload.width, payload.height)
+    if payload.image:
+        # 前端已把瓦片拼接并缩放好，后端只做像素分类，不访问天地图
+        image = load_uploaded_image(payload.image)
+        if image.size != (payload.width, payload.height):
+            image = image.resize((payload.width, payload.height), Image.Resampling.LANCZOS)
+        zoom = payload.zoom or choose_zoom(bbox)
+    else:
+        _require_key()
+        image, zoom = await _stitch_region(payload.basemap, bbox, payload.width, payload.height)
     cells = classify_image(image, payload.basemap)
     name = payload.name or f"天地图区域 {bbox.west:.3f},{bbox.south:.3f}"
 
@@ -380,6 +429,10 @@ def status() -> dict[str, Any]:
     return {
         "configured": bool(TIANDITU_KEY),
         "provider": "tianditu",
+        # 浏览器端 Key 由天地图按前端用途发放，靠域名白名单防滥用；
+        # 线上后端出口 IP 会被拦截，因此前端需要它直连瓦片。
+        "browser_key": TIANDITU_KEY,
+        "max_tiles": TIANDITU_MAX_TILES,
         "basemaps": [
             {"value": key, "label": info["name"], "attribution": info["attribution"]}
             for key, info in LAYER_INFO.items()

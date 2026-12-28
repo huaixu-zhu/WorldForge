@@ -32,12 +32,23 @@ class BoundingBox(BaseModel):
         return self
 
 
+class TiandituPlanRequest(BaseModel):
+    """前端自行拉取瓦片时的拼接计划，纯坐标计算，不访问天地图。"""
+
+    bbox: BoundingBox
+    max_tiles: int = Field(default=64, ge=1, le=256)
+
+
 class TiandituImportRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=80)
     width: int = Field(default=256, ge=64, le=512)
     height: int = Field(default=256, ge=64, le=512)
     basemap: Basemap = "img"
     bbox: BoundingBox
+    # 浏览器直连天地图时上传的拼接图（data URL 或 base64），提供后后端不再访问上游
+    image: Optional[str] = None
+    # 前端拼接使用的缩放级别，仅用于记录来源
+    zoom: Optional[int] = Field(default=None, ge=3, le=18)
 
     @field_validator("name")
     @classmethod

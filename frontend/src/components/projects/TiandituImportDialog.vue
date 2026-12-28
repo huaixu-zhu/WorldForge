@@ -3,7 +3,15 @@ import { computed, nextTick, ref, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { ElMessage } from 'element-plus'
-import { importTiandituRegion, tiandituTileUrl } from '@/services/tiandituService'
+import {
+  fetchImportPlan,
+  fetchTiandituStatus,
+  importTiandituRegion,
+  tiandituDirectTileUrl,
+  tiandituSubdomains,
+  tiandituTileUrl,
+} from '@/services/tiandituService'
+import { composeRegionImage } from '@/services/tiandituRaster'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -24,6 +32,9 @@ const drawing = ref(false)
 const importing = ref(false)
 const error = ref('')
 const tileError = ref(false)
+const browserKey = ref('')
+const maxTiles = ref(64)
+const progress = ref('')
 
 let map = null
 let tileLayer = null
@@ -35,11 +46,20 @@ const basemaps = [
   { value: 'ter', label: '地形晕渲' },
 ]
 
+// 线上后端出口 IP 会被天地图 WAF 拦截，必须由浏览器直连瓦片；
+// 本地开发时 localhost 不在白名单内，继续走后端代理。
+const direct = computed(() => Boolean(browserKey.value) && !isLocalHost())
+
 const bboxText = computed(() => {
   if (!selection.value) return '尚未框选区域'
   const { west, south, east, north } = selection.value
   return `${west.toFixed(5)}, ${south.toFixed(5)} → ${east.toFixed(5)}, ${north.toFixed(5)}`
 })
+
+function isLocalHost() {
+  const host = window.location.hostname
+  return !host || host === 'localhost' || host === '127.0.0.1' || host === '::1'
+}
 
 watch(basemap, (value) => {
   if (map) {
@@ -53,6 +73,7 @@ watch(
     if (!value) return
     error.value = ''
     tileError.value = false
+    progress.value = ''
     nextTick(() => {
       if (map) {
         map.invalidateSize()
@@ -61,17 +82,42 @@ watch(
   },
 )
 
+async function loadStatus() {
+  try {
+    const status = await fetchTiandituStatus()
+    browserKey.value = status?.browser_key || ''
+    if (status?.max_tiles) maxTiles.value = status.max_tiles
+    if (!status?.configured) {
+      error.value = '后端尚未配置 TIANDITU_KEY，无法使用天地图导入'
+    }
+  } catch (err) {
+    browserKey.value = ''
+  }
+}
+
+async function handleOpened() {
+  await loadStatus()
+  initMap()
+}
+
 function applyTileLayer(layerName) {
   if (!map) return
   if (tileLayer) {
     map.removeLayer(tileLayer)
   }
   tileError.value = false
-  tileLayer = L.tileLayer(tiandituTileUrl(layerName), {
+  const options = {
     minZoom: 3,
     maxZoom: 18,
     attribution: '© 天地图',
-  }).addTo(map)
+  }
+  if (direct.value) {
+    options.subdomains = tiandituSubdomains()
+    tileLayer = L.tileLayer(tiandituDirectTileUrl(layerName, browserKey.value), options)
+  } else {
+    tileLayer = L.tileLayer(tiandituTileUrl(layerName), options)
+  }
+  tileLayer.addTo(map)
   tileLayer.on('tileerror', () => {
     tileError.value = true
   })
@@ -190,14 +236,36 @@ async function submit() {
 
   importing.value = true
   error.value = ''
+  progress.value = ''
   try {
-    const project = await importTiandituRegion({
+    const payload = {
       name: name.value.trim(),
       width: size.value,
       height: size.value,
       basemap: basemap.value,
       bbox: selection.value,
-    })
+    }
+
+    if (direct.value) {
+      // 浏览器直连天地图拉瓦片，后端只负责像素分类
+      const plan = await fetchImportPlan({
+        bbox: selection.value,
+        max_tiles: maxTiles.value,
+      })
+      payload.image = await composeRegionImage(plan, {
+        basemap: basemap.value,
+        key: browserKey.value,
+        width: size.value,
+        height: size.value,
+        onProgress: (done, total) => {
+          progress.value = `正在获取瓦片 ${done} / ${total}`
+        },
+      })
+      payload.zoom = plan.zoom
+      progress.value = '正在转换为像素地形'
+    }
+
+    const project = await importTiandituRegion(payload)
     ElMessage.success(`项目「${project.name}」已从天地图导入`)
     emit('imported', project)
     visible.value = false
@@ -205,6 +273,7 @@ async function submit() {
     error.value = err?.message || '天地图导入失败，请稍后重试'
   } finally {
     importing.value = false
+    progress.value = ''
   }
 }
 </script>
@@ -217,7 +286,7 @@ async function submit() {
     top="5vh"
     destroy-on-close
     class="tianditu-dialog"
-    @opened="initMap"
+    @opened="handleOpened"
     @closed="destroyMap"
   >
     <div class="td-layout">
@@ -263,9 +332,10 @@ async function submit() {
           type="warning"
           :closable="false"
           show-icon
-          title="天地图瓦片加载失败，请确认后端 TIANDITU_KEY 与域名白名单配置"
+          title="天地图瓦片加载失败，请确认 TIANDITU_KEY 与天地图域名白名单"
         />
         <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" />
+        <p v-if="progress" class="td-progress">{{ progress }}</p>
 
         <div class="td-note">
           导入会把区域转换为像素地形，不会保存天地图原始瓦片。分类结果是对影像的近似解释，可通过编辑继续调整。
@@ -381,6 +451,12 @@ async function submit() {
   background: var(--wf-panel-2);
   border: 1px solid var(--wf-border);
   border-radius: 8px;
+}
+
+.td-progress {
+  margin: 0;
+  font-size: 12px;
+  color: var(--wf-accent, #7fe0b5);
 }
 
 .td-submit {
