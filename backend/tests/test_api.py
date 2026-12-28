@@ -328,3 +328,88 @@ def test_reload_consistency_after_restart():
         assert_cells_equal(loaded["map_data"]["cells"], document["cells"])
         assert loaded["map_data"]["features"] == document["features"]
         assert loaded["width"] == 128 and loaded["height"] == 128
+
+
+def test_import_exported_project_roundtrip(client: TestClient):
+    source = create_project(client, name="导出源项目", width=96, height=96)
+    document = client.post(
+        f"/api/v1/maps/{source['map_id']}/generate",
+        json={"width": 96, "height": 96, "seed": 424242},
+    ).json()["data"]["map_data"]
+    assert save_map(client, source["map_id"], document).status_code == 200
+
+    exported = client.get(f"/api/v1/maps/{source['map_id']}/export/json").json()
+    response = client.post(
+        "/api/v1/projects/import",
+        json={
+            "name": "导入后的项目",
+            "description": "从 JSON 恢复",
+            "map_data": exported,
+        },
+    )
+    assert response.status_code == 201, response.text
+    imported = response.json()["data"]
+
+    assert imported["id"] != source["id"]
+    assert imported["map_id"] != source["map_id"]
+    assert imported["name"] == "导入后的项目"
+    assert imported["width"] == 96 and imported["height"] == 96
+
+    imported_document = get_map(client, imported["map_id"])["map_data"]
+    assert imported_document["map_id"] == imported["map_id"]
+    assert imported_document["name"] == "导入后的项目"
+    assert_cells_equal(imported_document["cells"], document["cells"])
+    assert imported_document["layers"] == document["layers"]
+    assert imported_document["features"] == document["features"]
+    assert imported_document["generation"] == document["generation"]
+    assert imported_document["coordinate_system"] == document["coordinate_system"]
+
+
+def test_import_without_name_uses_document_name(client: TestClient):
+    source = create_project(client, name="原名项目")
+    exported = client.get(f"/api/v1/maps/{source['map_id']}/export/json").json()
+
+    response = client.post("/api/v1/projects/import", json={"map_data": exported})
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["name"] == "原名项目"
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda doc: doc.update(schema_version="2.0"),
+        lambda doc: doc.update(cells=doc["cells"][:-1]),
+        lambda doc: doc["features"][0].update(layer_id="layer-missing"),
+        lambda doc: doc["features"][0].update(id=doc["features"][1]["id"]),
+    ],
+)
+def test_import_rejects_invalid_documents(client: TestClient, mutate):
+    source = create_project(client, name="非法导入")
+    document = client.post(
+        f"/api/v1/maps/{source['map_id']}/generate",
+        json={"width": 64, "height": 64, "seed": 202601},
+    ).json()["data"]["map_data"]
+    assert save_map(client, source["map_id"], document).status_code == 200
+    exported = client.get(f"/api/v1/maps/{source['map_id']}/export/json").json()
+    assert len(exported["features"]) >= 2
+    mutate(exported)
+
+    response = client.post("/api/v1/projects/import", json={"map_data": exported})
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_import_does_not_modify_source_project(client: TestClient):
+    source = create_project(client, name="源项目")
+    exported = client.get(f"/api/v1/maps/{source['map_id']}/export/json").json()
+
+    imported = client.post(
+        "/api/v1/projects/import", json={"map_data": exported}
+    ).json()["data"]
+    imported_document = get_map(client, imported["map_id"])["map_data"]
+    imported_document["cells"][0]["terrain"] = "snow"
+    assert save_map(client, imported["map_id"], imported_document).status_code == 200
+
+    source_document = get_map(client, source["map_id"])["map_data"]
+    assert source_document["cells"][0]["terrain"] == "plain"
+    assert client.get(f"/api/v1/projects/{source['id']}").status_code == 200

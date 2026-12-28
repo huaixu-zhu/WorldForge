@@ -17,6 +17,8 @@ const dialogVisible = ref(false)
 const dialogMode = ref('create')
 const editingProject = ref(null)
 const submitting = ref(false)
+const importInput = ref(null)
+const importing = ref(false)
 
 const stats = computed(() => {
   const projects = projectStore.state.projects
@@ -135,6 +137,67 @@ async function handleCopy(project) {
   }
 }
 
+function triggerImport() {
+  if (!importing.value) {
+    importInput.value?.click()
+  }
+}
+
+async function handleImportFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+
+  if (file.size > 64 * 1024 * 1024) {
+    ElMessage.error('导入失败：JSON 文件不能超过 64 MB')
+    return
+  }
+
+  importing.value = true
+  try {
+    let document
+    try {
+      document = JSON.parse((await file.text()).replace(/^\uFEFF/, ''))
+    } catch {
+      throw new Error('文件不是有效的 JSON')
+    }
+
+    if (
+      !document ||
+      document.schema_version !== '1.0' ||
+      !Number.isInteger(document.width) ||
+      !Number.isInteger(document.height) ||
+      !Array.isArray(document.cells)
+    ) {
+      throw new Error('不是 WorldForge 导出的地图 JSON')
+    }
+
+    await ElMessageBox.confirm(
+      `将导入「${document.name || file.name}」，尺寸 ${document.width} × ${document.height}，` +
+        `包含 ${document.layers?.length || 0} 个图层和 ${document.features?.length || 0} 个要素。` +
+        '导入后会创建一个新项目，不会覆盖现有项目。',
+      '导入地图项目',
+      {
+        confirmButtonText: '开始导入',
+        cancelButtonText: '取消',
+        type: 'info',
+      },
+    )
+
+    const project = await projectStore.importProject(document, {
+      name: document.name,
+      description: '从 JSON 备份导入',
+    })
+    ElMessage.success(`项目「${project.name}」导入成功`)
+    router.push(`/editor/${project.id}`)
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(`导入失败：${error?.message || '请检查 JSON 文件'}`)
+  } finally {
+    importing.value = false
+  }
+}
+
 function handleCreateFromQuery() {
   if (route.query.create === '1') {
     openCreateDialog()
@@ -165,6 +228,10 @@ onMounted(async () => {
         </div>
         <div class="page-nav__actions">
           <el-button @click="router.push('/')">返回首页</el-button>
+          <el-button :loading="importing" @click="triggerImport">
+            <el-icon class="btn-icon"><Upload /></el-icon>
+            导入 JSON
+          </el-button>
           <el-button type="primary" @click="openCreateDialog">
             <el-icon class="btn-icon"><Plus /></el-icon>
             新建项目
@@ -259,6 +326,14 @@ onMounted(async () => {
       </section>
     </main>
 
+    <input
+      ref="importInput"
+      class="import-input"
+      type="file"
+      accept=".json,application/json"
+      @change="handleImportFile"
+    />
+
     <ProjectFormDialog
       v-model="dialogVisible"
       :mode="dialogMode"
@@ -273,6 +348,10 @@ onMounted(async () => {
 .projects-page {
   position: relative;
   min-height: 100%;
+}
+
+.import-input {
+  display: none;
 }
 
 .page-nav {

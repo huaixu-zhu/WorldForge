@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Query, Response
 
+from app.schemas.map import ProjectImportRequest
 from app.schemas.project import ProjectCopyRequest, ProjectCreate, ProjectUpdate
 from app.services import project_service
 
@@ -11,6 +12,11 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 @router.post("", status_code=201)
 def create_project(payload: ProjectCreate):
     return {"data": project_service.create_project(payload)}
+
+
+@router.post("/import", status_code=201)
+def import_project(payload: ProjectImportRequest):
+    return {"data": project_service.import_project(payload)}
 
 
 @router.get("")

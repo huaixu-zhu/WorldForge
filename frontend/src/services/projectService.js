@@ -28,3 +28,15 @@ export function copyProject(projectId, name = '') {
     body: name ? { name } : {},
   })
 }
+
+/** 从导出的 MapDocument JSON 新建项目 */
+export function importProject(mapData, { name = '', description = '' } = {}) {
+  return request('/projects/import', {
+    method: 'POST',
+    body: {
+      map_data: mapData,
+      ...(name ? { name } : {}),
+      ...(description ? { description } : {}),
+    },
+  })
+}

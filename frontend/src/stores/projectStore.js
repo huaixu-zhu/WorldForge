@@ -4,6 +4,7 @@ import {
   createProject as apiCreateProject,
   deleteProject as apiDeleteProject,
   fetchProject as apiFetchProject,
+  importProject as apiImportProject,
   listProjects as apiListProjects,
   updateProject as apiUpdateProject,
 } from '@/services/projectService'
@@ -68,6 +69,11 @@ async function copyProject(id, name = '') {
   return upsertProject(project)
 }
 
+async function importProject(mapData, options = {}) {
+  const project = await apiImportProject(mapData, options)
+  return upsertProject(project)
+}
+
 async function deleteProject(id) {
   await apiDeleteProject(id)
   const index = state.projects.findIndex((project) => project.id === id)
@@ -94,6 +100,7 @@ export const projectStore = {
   createProject,
   updateProject,
   copyProject,
+  importProject,
   deleteProject,
   markSaved,
 }

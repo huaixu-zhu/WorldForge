@@ -165,6 +165,32 @@ class MapSaveRequest(BaseModel):
     map_data: MapDocument
 
 
+class ProjectImportRequest(BaseModel):
+    """从导出的 MapDocument JSON 新建项目。"""
+
+    name: Optional[str] = Field(default=None, max_length=80)
+    description: Optional[str] = Field(default=None, max_length=500)
+    map_data: MapDocument
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        name = value.strip()
+        if not name:
+            raise ValueError("项目名称不能为空")
+        return name
+
+    @field_validator("description")
+    @classmethod
+    def normalize_description(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        description = value.strip()
+        return description or None
+
+
 class MapSaveResponse(BaseModel):
     map_id: str
     width: int

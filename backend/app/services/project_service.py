@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from app.core.database import get_connection
 from app.core.errors import AppError
+from app.schemas.map import ProjectImportRequest
 from app.schemas.project import ProjectCreate, ProjectUpdate
 from app.services.documents import build_blank_document
 from app.services.map_storage import decode_map_document, encode_map_document
@@ -158,5 +159,50 @@ def copy_project(project_id: str, name: str | None = None) -> dict:
         row = connection.execute(
             PROJECT_SELECT + " WHERE p.id = ?", (new_project_id,)
         ).fetchone()
+    return _summary(row)
+
+
+def import_project(payload: ProjectImportRequest) -> dict:
+    """从导出的 MapDocument 导入为全新项目，避免覆盖已有项目或地图 ID。"""
+    project_id = str(uuid.uuid4())
+    map_id = str(uuid.uuid4())
+    now = utc_now()
+
+    document = payload.map_data.model_dump()
+    project_name = payload.name or document["name"]
+    document["map_id"] = map_id
+    document["name"] = project_name
+    encoded_map = encode_map_document(document)
+
+    generation = document.get("generation") or {}
+    with get_connection() as connection:
+        connection.execute(
+            "INSERT INTO projects (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (
+                project_id,
+                project_name,
+                payload.description or "从 JSON 备份导入",
+                now,
+                now,
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO maps (id, project_id, width, height, seed, generator_version, map_data, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                map_id,
+                project_id,
+                document["width"],
+                document["height"],
+                generation.get("seed"),
+                generation.get("generator_version"),
+                encoded_map,
+                now,
+                now,
+            ),
+        )
+        row = connection.execute(PROJECT_SELECT + " WHERE p.id = ?", (project_id,)).fetchone()
 
     return _summary(row)

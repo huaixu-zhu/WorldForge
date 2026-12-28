@@ -239,6 +239,32 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
 
 响应 `201 Created`：结构与项目摘要一致。
 
+### 2.7 从 JSON 导入项目
+
+`POST /api/v1/projects/import`
+
+请求：
+
+```json
+{
+  "name": "导入后的项目",
+  "description": "从 JSON 备份恢复",
+  "map_data": { "...": "完整的 MapDocument" }
+}
+```
+
+- `map_data`：必填，必须是合法的 `MapDocument`，来源通常为 `GET /maps/{map_id}/export/json`。
+- `name`：可选，覆盖文档内的 `name`；不传时使用 `map_data.name`。
+- `description`：可选，默认「从 JSON 备份导入」。
+
+行为：
+
+- 后端重新生成项目 ID 与地图 ID，不会覆盖原项目。
+- 保留文档中的尺寸、栅格数据、图层、要素、生成参数与样式。
+- 文档非法时返回 `422 VALIDATION_ERROR`，不写入任何记录。
+
+响应 `201 Created`：结构与项目摘要一致。导入后可通过 `map_id` 获取完整地图。
+
 ---
 
 ## 3. 地图接口
@@ -506,6 +532,7 @@ V1.0 推荐由前端 PixiJS 导出地图内容，不强制增加后端 PNG 接�
 - `MapStyle`
 - `MapDocument`
 - `MapSaveRequest`
+- `ProjectImportRequest`
 - `MapGenerateRequest`
 - `ApiError`
 
@@ -518,6 +545,7 @@ V1.0 推荐由前端 PixiJS 导出地图内容，不强制增加后端 PNG 接�
 | API | 数据库操作 |
 |---|---|
 | POST `/projects` | 插入 projects、maps |
+| POST `/projects/import` | 校验 MapDocument 后插入新 projects、maps |
 | GET `/projects` | 查询 projects + maps 摘要 |
 | GET `/projects/{id}` | 查询 projects + maps 摘要 |
 | PATCH `/projects/{id}` | 更新 projects |
@@ -542,6 +570,7 @@ V1.0 推荐由前端 PixiJS 导出地图内容，不强制增加后端 PNG 接�
 - 保存接口能拒绝错误的 cells 数量。
 - 保存后 GET 地图返回相同内容。
 - 删除项目后地图也不可访问。
+- JSON 导出后重新导入，尺寸、栅格、图层和要素保持一致，且不覆盖源项目。
 - JSON 导出是完整合法 JSON。
 - 健康检查能够确认 API 服务运行状态。
 
