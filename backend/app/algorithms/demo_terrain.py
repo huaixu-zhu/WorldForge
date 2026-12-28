@@ -12,7 +12,9 @@ import math
 import random
 from functools import lru_cache
 
-MAX_TOTAL_CELLS = 262_144
+from app.services.map_storage import RasterGrid, clamp_value, terrain_code_of
+
+MAX_TOTAL_CELLS = 1_048_576
 
 # 三级地物代码，取自 app/core/terrain.py 的分类表
 WATER_DEEP = "water_ocean_deep"
@@ -324,7 +326,7 @@ def _clamp01(value):
     return min(1.0, max(0.0, value))
 
 
-def _apply_lakes(cells, terrains, heights, width, height, lake_count, seed):
+def _apply_lakes(terrains, heights, moistures, width, height, lake_count, seed):
     """在低海拔内陆区域生成若干小湖泊，便于查询与地图展示。"""
     if lake_count <= 0:
         return
@@ -338,7 +340,6 @@ def _apply_lakes(cells, terrains, heights, width, height, lake_count, seed):
         attempts += 1
         x = rng.randrange(2, max(3, width - 2))
         y = rng.randrange(2, max(3, height - 2))
-        index = y * width + x
         if terrains[y][x] not in LAND_TERRAINS or not (0.36 <= heights[y][x] <= 0.62):
             continue
 
@@ -353,17 +354,13 @@ def _apply_lakes(cells, terrains, heights, width, height, lake_count, seed):
                     continue
                 terrains[ny][nx] = LAKE_FRESH
                 heights[ny][nx] = 0.3
-                cells[ny * width + nx] = {
-                    "elevation": 0.3,
-                    "moisture": 0.8,
-                    "terrain": LAKE_FRESH,
-                }
+                moistures[ny][nx] = 0.8
                 touched = True
         if touched:
             created += 1
 
 
-def _apply_lake_marsh(cells, terrains, width, height):
+def _apply_lake_marsh(terrains, heights, moistures, width, height):
     """湖泊外圈一圈陆地改为内陆淡水沼泽，体现湿地过渡。"""
     for y in range(height):
         for x in range(width):
@@ -376,16 +373,12 @@ def _apply_lake_marsh(cells, terrains, width, height):
                         continue
                     if terrains[ny][nx] not in LAND_TERRAINS:
                         continue
-                    index = ny * width + nx
                     terrains[ny][nx] = WETLAND_FRESH_MARSH
-                    cells[index] = {
-                        "elevation": 0.34,
-                        "moisture": 0.92,
-                        "terrain": WETLAND_FRESH_MARSH,
-                    }
+                    heights[ny][nx] = 0.34
+                    moistures[ny][nx] = 0.92
 
 
-def _apply_settlements(cells, terrains, heights, width, height, seed):
+def _apply_settlements(terrains, heights, moistures, width, height, seed):
     """在低平临水处生成少量聚落，让人工地表在随机地图中可见。"""
     rng = random.Random(seed + 1907)
     candidates = []
@@ -429,12 +422,28 @@ def _apply_settlements(cells, terrains, heights, width, height, seed):
                     continue
                 code = URBAN_RESIDENTIAL_MID if (dx == 0 and dy == 0) else URBAN_RURAL_MIXED
                 terrains[ny][nx] = code
-                cells[ny * width + nx] = {
-                    "elevation": round(heights[ny][nx], 4),
-                    "moisture": 0.5,
-                    "terrain": code,
-                }
+                moistures[ny][nx] = 0.5
         placed += 1
+
+
+def _grid_from_rows(terrains, heights, moistures, width, height) -> RasterGrid:
+    """把二维行结构压平为栅格通道，避免为每格创建字典。"""
+    grid = RasterGrid(width, height)
+    terrain_channel = grid.terrain
+    elevation_channel = grid.elevation
+    moisture_channel = grid.moisture
+
+    index = 0
+    for y in range(height):
+        terrain_row = terrains[y]
+        height_row = heights[y]
+        moisture_row = moistures[y]
+        for x in range(width):
+            terrain_channel[index] = terrain_code_of(terrain_row[x])
+            elevation_channel[index] = clamp_value(height_row[x])
+            moisture_channel[index] = clamp_value(moisture_row[x])
+            index += 1
+    return grid
 
 
 def _build_document(width, height, seed, mode, name="演示地图", parameters=None):
@@ -460,17 +469,14 @@ def _build_document(width, height, seed, mode, name="演示地图", parameters=N
             "cell_order": "row_major",
         },
         "generation": generation,
-        "cells": [],
         "layers": _build_default_layers(),
         "features": [],
         "style": {"name": "fantasy", "version": "1.0"},
     }
 
     if mode == "blank":
-        document["cells"] = [
-            {"elevation": 0.5, "moisture": 0.5, "terrain": DEFAULT_TERRAIN}
-            for _ in range(width * height)
-        ]
+        grid = RasterGrid.blank(width, height, DEFAULT_TERRAIN)
+        document["raster"] = grid.to_payload()
         return document
 
     ocean_ratio = max(0.2, min(0.85, float(params.get("ocean_ratio", 0.55))))
@@ -488,9 +494,9 @@ def _build_document(width, height, seed, mode, name="演示地图", parameters=N
     elevation_sample = _build_noise_sampler(seed)
     moisture_sample = _build_noise_sampler(seed, offset=977)
 
-    cells = []
     heights = []
     terrains = []
+    moistures = []
 
     for y in range(height):
         v = y / max(1, height - 1)
@@ -498,6 +504,7 @@ def _build_document(width, height, seed, mode, name="演示地图", parameters=N
         south_factor = max(0.0, (v - 0.5) / 0.5)
         height_row = []
         terrain_row = []
+        moisture_row = []
         for x in range(width):
             u = x / max(1, width - 1)
             nx = u * 2 - 1
@@ -529,30 +536,27 @@ def _build_document(width, height, seed, mode, name="演示地图", parameters=N
             )
             height_row.append(elevation)
             terrain_row.append(terrain)
-            cells.append(
-                {
-                    "elevation": round(elevation, 4),
-                    "moisture": round(moisture, 4),
-                    "terrain": terrain,
-                }
-            )
+            moisture_row.append(moisture)
 
         heights.append(height_row)
         terrains.append(terrain_row)
+        moistures.append(moisture_row)
 
     _apply_lakes(
-        cells,
         terrains,
         heights,
+        moistures,
         width,
         height,
         int(params.get("lake_count", 0)),
         seed,
     )
-    _apply_lake_marsh(cells, terrains, width, height)
-    _apply_settlements(cells, terrains, heights, width, height, seed)
+    _apply_lake_marsh(terrains, heights, moistures, width, height)
+    _apply_settlements(terrains, heights, moistures, width, height, seed)
 
-    document["cells"] = cells
+    document["raster"] = _grid_from_rows(
+        terrains, heights, moistures, width, height
+    ).to_payload()
     document["features"] = _build_features(
         heights,
         terrains,
@@ -566,9 +570,9 @@ def _build_document(width, height, seed, mode, name="演示地图", parameters=N
 
 @lru_cache(maxsize=6)
 def build_demo_map_document(width, height, seed, mode="random"):
-    """按尺寸与种子返回确定性的演示地图文档。"""
+    """按尺寸与种子返回确定性的演示地图文档（紧凑栅格格式）。"""
     if width * height > MAX_TOTAL_CELLS:
-        raise ValueError("地图总格数不得超过 262,144")
+        raise ValueError("地图总格数不得超过 1,048,576")
     return _build_document(width, height, seed, mode)
 
 
@@ -576,7 +580,7 @@ def build_demo_map_document(width, height, seed, mode="random"):
 def build_parameterized_map_document(width, height, seed, mode, parameters_key):
     """按显式参数生成地图，用于创建页与 AI 生成工具。"""
     if width * height > MAX_TOTAL_CELLS:
-        raise ValueError("地图总格数不得超过 262,144")
+        raise ValueError("地图总格数不得超过 1,048,576")
     parameters = json.loads(parameters_key)
     return _build_document(width, height, seed, mode, parameters=parameters)
 

@@ -4,13 +4,14 @@
 export const MAP_LIMITS = {
   minSize: 64,
   maxSize: 1024,
-  maxCells: 262144,
+  maxCells: 1048576,
 }
 
 export const SIZE_PRESETS = [
   { label: '128', width: 128, height: 128, hint: '小区域' },
   { label: '256', width: 256, height: 256, hint: '默认尺寸' },
   { label: '512', width: 512, height: 512, hint: '大世界' },
+  { label: '1024', width: 1024, height: 1024, hint: '百万格大陆' },
 ]
 
 export const DEFAULT_GENERATION = {

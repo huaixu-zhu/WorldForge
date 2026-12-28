@@ -9,7 +9,7 @@
 from fastapi import APIRouter, Response
 from starlette.concurrency import run_in_threadpool
 
-from app.schemas.map import MapDocument, ProjectImportRequest
+from app.schemas.map import CompactMapDocument, ProjectImportRequest
 from app.schemas.tianditu import TiandituImportRequest, TiandituPlanRequest
 from app.services import project_service, tianditu_service
 
@@ -46,7 +46,7 @@ async def import_region(payload: TiandituImportRequest):
         ProjectImportRequest(
             name=payload.name,
             description="从天地图区域导入",
-            map_data=MapDocument.model_validate(document),
+            map_data=CompactMapDocument.model_validate(document),
         ),
     )
     return {"data": project}

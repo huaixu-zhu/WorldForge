@@ -24,8 +24,9 @@ from app.core.config import (
     TIANDITU_TILE_SIZE,
 )
 from app.core.errors import AppError
-from app.schemas.map import MapDocument
+from app.schemas.map import CompactMapDocument
 from app.schemas.tianditu import TiandituImportRequest
+from app.services.map_storage import RasterGrid, clamp_value, terrain_code_of
 
 LAYER_INFO = {
     "img": {"name": "卫星影像", "attribution": "© 天地图 卫星影像"},
@@ -507,13 +508,13 @@ def _ocean_mask(mask: list[bool], width: int, height: int) -> set[int]:
     return ocean
 
 
-def classify_image(
+def classify_grid(
     image: Image.Image,
     basemap: str,
     water_hint: Image.Image | None = None,
-) -> list[dict[str, Any]]:
+) -> RasterGrid:
     """
-    把拼接后的底图转换为行优先的 cells。
+    把拼接后的底图转换为紧凑栅格通道，避免为每格创建字典。
     water_hint 为同范围的天地图矢量底图，用于提供准确的水系边界，
     可显著减少卫星影像中深色农田、阴影被误判为水体的情况。
     """
@@ -557,7 +558,11 @@ def classify_image(
     )
     ocean = _ocean_mask(water_mask, width, height)
 
-    cells: list[dict[str, Any]] = []
+    grid = RasterGrid(width, height)
+    terrain_channel = grid.terrain
+    elevation_channel = grid.elevation
+    moisture_channel = grid.moisture
+
     for index, (r, g, b) in enumerate(pixels):
         if water_mask[index]:
             if index in ocean:
@@ -569,15 +574,20 @@ def classify_image(
             terrain, elevation, moisture = _pixel_terrain(
                 r, g, b, basemap, texture_values[index]
             )
-        cells.append(
-            {
-                "elevation": round(elevation, 4),
-                "moisture": round(moisture, 4),
-                "terrain": terrain,
-            }
-        )
+        terrain_channel[index] = terrain_code_of(terrain)
+        elevation_channel[index] = clamp_value(elevation)
+        moisture_channel[index] = clamp_value(moisture)
 
-    return cells
+    return grid
+
+
+def classify_image(
+    image: Image.Image,
+    basemap: str,
+    water_hint: Image.Image | None = None,
+) -> list[dict[str, Any]]:
+    """逐格列表视图：保留给测试与调试，正式导入走 classify_grid。"""
+    return list(classify_grid(image, basemap, water_hint).cells())
 
 
 def _layers() -> list[dict[str, Any]]:
@@ -644,7 +654,7 @@ async def build_document(payload: TiandituImportRequest) -> dict[str, Any]:
             )
         except Exception:
             water_hint = None
-    cells = classify_image(image, payload.basemap, water_hint)
+    grid = classify_grid(image, payload.basemap, water_hint)
     water_mask_used = water_hint is not None
     name = payload.name or f"天地图区域 {bbox.west:.3f},{bbox.south:.3f}"
 
@@ -676,13 +686,13 @@ async def build_document(payload: TiandituImportRequest) -> dict[str, Any]:
                 "imported_at": _utc_now(),
             },
         },
-        "cells": cells,
+        "raster": grid.to_payload(),
         "layers": _layers(),
         "features": [],
         "style": {"name": "pixel", "version": "1.0"},
     }
     # 与保存接口共用同一套结构校验，避免生成非法文档。
-    MapDocument.model_validate(document)
+    CompactMapDocument.model_validate(document)
     return document
 
 

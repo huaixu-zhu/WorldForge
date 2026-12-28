@@ -5,6 +5,7 @@ import json
 from fastapi.testclient import TestClient
 
 from app.services import ai_service
+from app.services.map_storage import decode_map_document
 from app.services.map_tools import execute_tool
 
 
@@ -17,10 +18,16 @@ def create_project(client: TestClient, name: str = "AI 测试", width: int = 64,
     return response.json()["data"]
 
 
+def decode_document(payload: dict) -> dict:
+    document = decode_map_document(json.dumps(payload))
+    document["cells"] = list(document["cells"])
+    return document
+
+
 def get_document(client: TestClient, map_id: str) -> dict:
     response = client.get(f"/api/v1/maps/{map_id}")
     assert response.status_code == 200
-    return response.json()["data"]["map_data"]
+    return decode_document(response.json()["data"]["map_data"])
 
 
 def tool_call(call_id: str, name: str, arguments: dict) -> dict:
@@ -113,7 +120,8 @@ def test_ai_chat_modify_terrain_applies_tool(client: TestClient, monkeypatch):
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert data["map_data"] is not None
-    assert sum(1 for cell in data["map_data"]["cells"] if cell["terrain"] == "land_mountain_mid") > 0
+    applied = decode_document(data["map_data"])
+    assert sum(1 for cell in applied["cells"] if cell["terrain"] == "land_mountain_mid") > 0
     assert data["operations"][0]["changed"] is True
 
     # AI 工具不直接写数据库，需要编辑器保存后才持久化
@@ -123,13 +131,15 @@ def test_ai_chat_modify_terrain_applies_tool(client: TestClient, monkeypatch):
 def test_ai_extend_mountains_westward_tool():
     from app.services.documents import build_generated_document
 
-    document = build_generated_document(
-        map_id="map-extend",
-        name="延伸测试",
-        width=128,
-        height=128,
-        seed=202601,
-        parameters={"mountain_density": 0.35, "north_terrain": "land_mountain_mid"},
+    document = decode_document(
+        build_generated_document(
+            map_id="map-extend",
+            name="延伸测试",
+            width=128,
+            height=128,
+            seed=202601,
+            parameters={"mountain_density": 0.35, "north_terrain": "land_mountain_mid"},
+        )
     )
     before = sum(1 for cell in document["cells"] if cell["terrain"] == "land_mountain_mid")
     outcome = execute_tool(

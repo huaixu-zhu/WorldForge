@@ -4,12 +4,12 @@
 """
 
 import math
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.terrain import TERRAIN_CODES, VISIBILITY_KEYS
-from app.schemas.project import MAX_TOTAL_CELLS
+from app.schemas.project import MAX_TOTAL_CELLS, MAX_TOTAL_CELLS_TEXT
 
 # 三级地物代码即 terrain 枚举取值，来源见 app/core/terrain.py
 TerrainType = Literal[*TERRAIN_CODES]
@@ -176,37 +176,101 @@ class MapDocument(BaseModel):
     @field_validator("terrain_visibility")
     @classmethod
     def validate_visibility(cls, value: dict[str, bool]) -> dict[str, bool]:
-        unknown = [key for key in value if key not in VISIBILITY_KEYS]
-        if unknown:
-            raise ValueError(f"未知的地物分类：{', '.join(sorted(unknown))}")
-        return value
+        return _validate_visibility(value)
 
     @model_validator(mode="after")
     def validate_document(self):
         if self.width * self.height > MAX_TOTAL_CELLS:
-            raise ValueError("地图总格数不得超过 262,144")
+            raise ValueError(f"地图总格数不得超过 {MAX_TOTAL_CELLS_TEXT}")
         if len(self.cells) != self.width * self.height:
             raise ValueError("cells 数量必须等于 width * height")
-
-        layer_ids = [layer.id for layer in self.layers]
-        if not layer_ids:
-            raise ValueError("地图至少需要一个图层")
-        if len(set(layer_ids)) != len(layer_ids):
-            raise ValueError("图层 ID 不能重复")
-
-        feature_ids = [feature.id for feature in self.features]
-        if len(set(feature_ids)) != len(feature_ids):
-            raise ValueError("要素 ID 不能重复")
-
-        layer_id_set = set(layer_ids)
-        for feature in self.features:
-            if feature.layer_id not in layer_id_set:
-                raise ValueError(f"要素 {feature.id} 引用了不存在的图层")
-            for point in _feature_points(feature.geometry):
-                x, y = point
-                if not (0 <= x < self.width and 0 <= y < self.height):
-                    raise ValueError(f"要素 {feature.id} 的坐标超出地图边界")
+        _validate_structure(self.width, self.height, self.layers, self.features)
         return self
+
+
+class RasterPayload(BaseModel):
+    """紧凑栅格通道：1 字节地物 + 2 字节海拔/湿度，zlib 压缩后 base64。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    encoding: Literal["zlib+base64"] = "zlib+base64"
+    cell_order: Literal["row_major"] = "row_major"
+    value_scale: Literal[10_000] = 10_000
+    terrain: str = Field(min_length=1)
+    elevation: str = Field(min_length=1)
+    moisture: str = Field(min_length=1)
+
+
+class CompactMapDocument(BaseModel):
+    """紧凑地图文档：元信息与 MapDocument 一致，cells 换成压缩栅格通道。
+
+    百万格地图不再逐格建模，避免校验时产生上百万个 Pydantic 对象；
+    栅格通道的长度、压缩编码与地物编码由 map_storage 统一校验。
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    schema_version: Literal["1.0"]
+    map_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=80)
+    width: int = Field(ge=64, le=1024)
+    height: int = Field(ge=64, le=1024)
+    coordinate_system: CoordinateSystem
+    generation: GenerationMetadata
+    raster: RasterPayload
+    layers: list[LayerData]
+    features: list[MapFeature] = Field(default_factory=list)
+    style: MapStyle = Field(default_factory=MapStyle)
+    terrain_visibility: dict[str, bool] = Field(default_factory=dict)
+
+    @field_validator("terrain_visibility")
+    @classmethod
+    def validate_visibility(cls, value: dict[str, bool]) -> dict[str, bool]:
+        return _validate_visibility(value)
+
+    @model_validator(mode="after")
+    def validate_document(self):
+        if self.width * self.height > MAX_TOTAL_CELLS:
+            raise ValueError(f"地图总格数不得超过 {MAX_TOTAL_CELLS_TEXT}")
+        _validate_structure(self.width, self.height, self.layers, self.features)
+        return self
+
+
+# 紧凑格式优先匹配，避免完整 cells 文档先做百万格解析
+MapPayload = Union[CompactMapDocument, MapDocument]
+
+
+def _validate_visibility(value: dict[str, bool]) -> dict[str, bool]:
+    unknown = [key for key in value if key not in VISIBILITY_KEYS]
+    if unknown:
+        raise ValueError(f"未知的地物分类：{', '.join(sorted(unknown))}")
+    return value
+
+
+def _validate_structure(
+    width: int,
+    height: int,
+    layers: list[LayerData],
+    features: list[MapFeature],
+) -> None:
+    layer_ids = [layer.id for layer in layers]
+    if not layer_ids:
+        raise ValueError("地图至少需要一个图层")
+    if len(set(layer_ids)) != len(layer_ids):
+        raise ValueError("图层 ID 不能重复")
+
+    feature_ids = [feature.id for feature in features]
+    if len(set(feature_ids)) != len(feature_ids):
+        raise ValueError("要素 ID 不能重复")
+
+    layer_id_set = set(layer_ids)
+    for feature in features:
+        if feature.layer_id not in layer_id_set:
+            raise ValueError(f"要素 {feature.id} 引用了不存在的图层")
+        for point in _feature_points(feature.geometry):
+            x, y = point
+            if not (0 <= x < width and 0 <= y < height):
+                raise ValueError(f"要素 {feature.id} 的坐标超出地图边界")
 
 
 def _feature_points(geometry: FeatureGeometry) -> list[list[float]]:
@@ -217,15 +281,15 @@ def _feature_points(geometry: FeatureGeometry) -> list[list[float]]:
 
 
 class MapSaveRequest(BaseModel):
-    map_data: MapDocument
+    map_data: MapPayload = Field(union_mode="left_to_right")
 
 
 class ProjectImportRequest(BaseModel):
-    """从导出的 MapDocument JSON 新建项目。"""
+    """从导出的地图 JSON 新建项目，支持完整 cells 与紧凑栅格两种格式。"""
 
     name: Optional[str] = Field(default=None, max_length=80)
     description: Optional[str] = Field(default=None, max_length=500)
-    map_data: MapDocument
+    map_data: MapPayload = Field(union_mode="left_to_right")
 
     @field_validator("name")
     @classmethod
@@ -261,21 +325,21 @@ class MapDetail(BaseModel):
     height: int
     seed: Optional[int] = None
     generator_version: Optional[str] = None
-    map_data: MapDocument
+    map_data: MapPayload = Field(union_mode="left_to_right")
     updated_at: str
 
 
 class MapCheckRequest(BaseModel):
     """规则检查可针对已保存地图，也可针对前端当前编辑状态。"""
 
-    map_data: Optional[MapDocument] = None
+    map_data: Optional[MapPayload] = Field(default=None, union_mode="left_to_right")
     disabled_rules: list[str] = Field(default_factory=list, max_length=20)
 
 
 class MapExportRequest(BaseModel):
     """导出当前编辑状态；不传 map_data 时使用数据库中的已保存版本。"""
 
-    map_data: Optional[MapDocument] = None
+    map_data: Optional[MapPayload] = Field(default=None, union_mode="left_to_right")
 
 
 class MapGenerateRequest(BaseModel):
@@ -293,10 +357,10 @@ class MapGenerateRequest(BaseModel):
     @model_validator(mode="after")
     def check_cells(self):
         if self.width * self.height > MAX_TOTAL_CELLS:
-            raise ValueError("地图总格数不得超过 262,144")
+            raise ValueError(f"地图总格数不得超过 {MAX_TOTAL_CELLS_TEXT}")
         return self
 
 
 class MapGenerateResponse(BaseModel):
     map_id: str
-    map_data: MapDocument
+    map_data: MapPayload = Field(union_mode="left_to_right")

@@ -53,12 +53,13 @@ async function handleExport(command) {
   exporting.value = true
 
   try {
-    const snapshot = store.buildDocumentSnapshot()
     if (command === 'png') {
+      const snapshot = store.buildDocumentSnapshot()
       const blob = await exportMapPng(snapshot, state.layers)
       downloadBlob(blob, `${fileName}.png`)
     } else {
-      const { blob, filename } = await exportMapFile(state.mapId, command, snapshot)
+      const payload = await store.documentPayload()
+      const { blob, filename } = await exportMapFile(state.mapId, command, payload)
       downloadBlob(blob, filename || `${fileName}.${command}`)
     }
     ElMessage.success(`已导出 ${labels[command] || command} · ${fileName}`)

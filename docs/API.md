@@ -316,7 +316,39 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
 }
 ```
 
-说明：以上 `cells`、`layers` 为结构展示简写。真实响应中 `cells` 必须包含 `width * height` 个格子，`layers` 必须包含默认图层。
+说明：以上 `cells`、`layers` 为结构展示简写。真实响应中 `layers` 必须包含默认图层；栅格统一以紧凑格式返回（见下方 3.1.1），不再逐格输出 `cells`，否则 1024×1024 地图会有数十 MB。
+
+#### 3.1.1 紧凑栅格传输
+
+`GET /maps/{id}`、`PUT /maps/{id}`、`POST /maps/{id}/generate`、`/tianditu/import` 以及检查、导出、AI 接口中的 `map_data` 统一使用紧凑文档：元信息与 `MapDocument` 一致，`cells` 换成三个压缩通道。
+
+```json
+{
+  "schema_version": "1.0",
+  "map_id": "map-uuid",
+  "name": "北境大陆",
+  "width": 1024,
+  "height": 1024,
+  "coordinate_system": { "type": "grid", "origin": "top_left", "x_direction": "right", "y_direction": "down", "cell_order": "row_major" },
+  "generation": { "mode": "random", "seed": 202601, "generator_version": "demo-1.0", "parameters": {} },
+  "layers": [],
+  "features": [],
+  "terrain_visibility": {},
+  "raster": {
+    "encoding": "zlib+base64",
+    "cell_order": "row_major",
+    "value_scale": 10000,
+    "terrain": "<base64>",
+    "elevation": "<base64>",
+    "moisture": "<base64>"
+  }
+}
+```
+
+- `terrain`：每格 1 字节，按三级地物目录顺序编码。
+- `elevation` / `moisture`：每格 2 字节小端，按 `value_scale`（1/10000）量化。
+- 三个通道分别 deflate（zlib）压缩后 base64；前端使用 `CompressionStream` / `DecompressionStream` 编解码。
+- 完整 `cells` 数组仍被接受（兼容旧的 JSON 备份），但仅建议用于小地图。
 
 ### 3.2 保存地图
 
@@ -424,7 +456,7 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
 ```
 
 参数约束：
-- `width`、`height`：64–1024，整数，总格数不得超过 262144。
+- `width`、`height`：64–1024，整数，总格数不得超过 1048576（1024×1024）。
 - `seed`：0–2147483647。
 - `mode`：可选，`random`（默认）或 `blank`；`blank` 返回指定尺寸的空白候选地图。
 - `continent_count`：1–8。
@@ -566,7 +598,7 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
 ```
 
 - `bbox`：WGS84 经纬度，必须满足 `west < east`、`south < north`。
-- `width` / `height`：64–512，总格数不超过 262,144。
+- `width` / `height`：64–1024，总格数不超过 1,048,576。
 - `basemap`：`img` 卫星、`vec` 矢量、`ter` 地形晕渲。
 - `image`：可选。前端已拼接好的 PNG/JPEG，接受 data URL 或裸 base64，上限 8 MB。提供后后端只做像素分类，不访问天地图。
 - `zoom`：可选，记录到 `generation.source.zoom`；不传时后端按 bbox 推算。

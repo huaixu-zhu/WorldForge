@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query
 
 from app.core.errors import AppError
 from app.schemas.ai import AiChatRequest, AiExecuteRequest
-from app.services import ai_service, map_service
+from app.services import ai_service, map_service, map_storage
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 operations_router = APIRouter(tags=["ai"])
@@ -22,7 +22,15 @@ def _resolve_document(map_id: str, map_data):
             )
     else:
         document = map_service.get_map(map_id)["map_data"]
-    return meta, document
+    # 统一成可逐格访问的视图，AI 工具无需关心是完整 cells 还是紧凑栅格
+    return meta, map_storage.with_cells(document)
+
+
+def _public_result(result: dict) -> dict:
+    """AI 结果回传前端时统一为紧凑栅格，避免百万格 JSON。"""
+    if result.get("map_data"):
+        result = {**result, "map_data": map_storage.public_view(result["map_data"])}
+    return result
 
 
 @router.get("/status")
@@ -34,7 +42,7 @@ def ai_status():
 async def ai_chat(payload: AiChatRequest):
     meta, document = _resolve_document(payload.map_id, payload.map_data)
     result = await ai_service.chat(document, payload.message, meta["project_id"])
-    return {"data": result}
+    return {"data": _public_result(result)}
 
 
 @router.post("/execute")
@@ -47,7 +55,7 @@ def ai_execute(payload: AiExecuteRequest):
         meta["project_id"],
         payload.message or "用户确认执行 AI 破坏性操作",
     )
-    return {"data": result}
+    return {"data": _public_result(result)}
 
 
 @operations_router.get("/maps/{map_id}/ai/operations")

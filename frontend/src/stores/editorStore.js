@@ -11,6 +11,7 @@ import {
   terrainProfileOf,
 } from '@/constants/terrain'
 import { brushIndices } from '@/map/brush'
+import { decodeDocument, encodeDocument } from '@/map/documentCodec'
 import { closeRing, ringArea } from '@/map/geometry'
 import { projectStore } from './projectStore'
 import { fetchMap, saveMap } from '@/services/mapService'
@@ -253,7 +254,7 @@ async function loadProject(projectId) {
 
     try {
       const payload = await fetchMap(project.map_id)
-      applyDocument(payload.map_data)
+      await applyDocument(payload.map_data)
       state.lastSavedAt = payload.updated_at
     } catch (error) {
       console.error('[WorldForge] 地图数据加载失败', error)
@@ -275,7 +276,7 @@ async function loadDocument() {
 
   try {
     const payload = await fetchMap(state.mapId)
-    applyDocument(payload.map_data)
+    await applyDocument(payload.map_data)
     state.lastSavedAt = payload.updated_at
   } catch (error) {
     console.error('[WorldForge] 地图数据加载失败', error)
@@ -285,8 +286,18 @@ async function loadDocument() {
   }
 }
 
-function applyDocument(document) {
-  if (!document || !Array.isArray(document.cells)) {
+/** 后端返回紧凑栅格，先解码为逐格数组再交给渲染与编辑逻辑 */
+async function applyDocument(payload) {
+  let document
+  try {
+    document = await decodeDocument(payload)
+  } catch (error) {
+    console.error('[WorldForge] 地图栅格解码失败', error)
+    state.docError = error?.message || '地图数据解码失败'
+    return
+  }
+
+  if (!Array.isArray(document.cells)) {
     state.docError = '地图数据结构不完整，无法渲染'
     return
   }
@@ -313,8 +324,15 @@ function applyDocument(document) {
 }
 
 /** AI 工具返回的新地图直接应用到画布，标记为未保存，等待用户确认保存 */
-function applyAiDocument(document) {
-  if (!document || !Array.isArray(document.cells)) return false
+async function applyAiDocument(payload) {
+  let document
+  try {
+    document = await decodeDocument(payload)
+  } catch (error) {
+    console.error('[WorldForge] AI 地图栅格解码失败', error)
+    return false
+  }
+  if (!Array.isArray(document.cells)) return false
 
   state.document = markRaw(document)
   state.width = document.width
@@ -727,6 +745,11 @@ function buildDocumentSnapshot() {
   }
 }
 
+/** 网络请求统一使用紧凑栅格文档，百万格地图也只有几 MB */
+async function documentPayload() {
+  return encodeDocument(buildDocumentSnapshot())
+}
+
 async function save() {
   if (state.saving) return false
   if (!state.document || !state.mapId) {
@@ -737,18 +760,18 @@ async function save() {
   state.saveError = ''
 
   try {
-    const snapshot = buildDocumentSnapshot()
-    const result = await saveMap(state.mapId, snapshot)
+    const payload = await documentPayload()
+    const result = await saveMap(state.mapId, payload)
 
     // 同步已保存内容到编辑器状态，避免保存后重建地形纹理
     Object.assign(state.document, {
-      name: snapshot.name,
-      width: snapshot.width,
-      height: snapshot.height,
-      generation: snapshot.generation,
-      layers: snapshot.layers,
-      features: snapshot.features,
-      terrain_visibility: snapshot.terrain_visibility,
+      name: payload.name,
+      width: payload.width,
+      height: payload.height,
+      generation: payload.generation,
+      layers: payload.layers,
+      features: payload.features,
+      terrain_visibility: payload.terrain_visibility,
     })
     state.dirty = false
     state.lastSavedAt = result.updated_at
@@ -809,4 +832,5 @@ export const editorStore = {
   redo,
   save,
   buildDocumentSnapshot,
+  documentPayload,
 }

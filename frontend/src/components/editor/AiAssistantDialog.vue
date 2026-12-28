@@ -77,9 +77,9 @@ function applySamples(text) {
   input.value = text
 }
 
-function applyMap(result) {
+async function applyMap(result) {
   if (!result?.map_data) return false
-  const applied = store.applyAiDocument(result.map_data)
+  const applied = await store.applyAiDocument(result.map_data)
   if (applied) {
     messages.value.push({
       role: 'assistant',
@@ -111,12 +111,12 @@ async function confirmPendingActions(pendingActions, originalMessage) {
         name: action.name,
         arguments: action.arguments,
       })),
-      mapData: store.state.document,
+      mapData: await store.documentPayload(),
     })
     if (result?.message) {
       messages.value.push({ role: 'assistant', content: result.message })
     }
-    applyMap(result)
+    await applyMap(result)
     ElMessage.success('AI 操作已执行')
   } catch (error) {
     messages.value.push({
@@ -143,7 +143,7 @@ async function send() {
     const result = await chatWithAi({
       mapId: store.state.mapId,
       message,
-      mapData: store.state.document,
+      mapData: await store.documentPayload(),
     })
 
     if (result?.message) {
@@ -153,7 +153,7 @@ async function send() {
     if (result?.pending_actions?.length) {
       await confirmPendingActions(result.pending_actions, message)
     } else {
-      applyMap(result)
+      await applyMap(result)
     }
   } catch (error) {
     const text = error?.message || 'AI 请求失败，请稍后重试'

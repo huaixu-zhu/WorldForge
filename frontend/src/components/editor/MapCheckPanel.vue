@@ -82,7 +82,7 @@ async function runCheck() {
   error.value = ''
   try {
     const disabled = rules.value.filter((rule) => !rule.enabled).map((rule) => rule.id)
-    result.value = await checkMap(state.mapId, store.buildDocumentSnapshot(), disabled)
+    result.value = await checkMap(state.mapId, await store.documentPayload(), disabled)
   } catch (checkError) {
     console.error('[WorldForge] 地图规则检查失败', checkError)
     error.value = checkError?.message || '规则检查失败，请稍后重试'

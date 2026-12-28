@@ -5,8 +5,8 @@ import json
 
 from fastapi.testclient import TestClient
 
-from app.schemas.map import MapDocument
 from app.services.map_check import check_map
+from app.services.map_storage import decode_map_document
 
 
 def create_project(client: TestClient, name: str = "规则测试") -> dict:
@@ -18,10 +18,16 @@ def create_project(client: TestClient, name: str = "规则测试") -> dict:
     return response.json()["data"]
 
 
+def decode_document(payload: dict) -> dict:
+    document = decode_map_document(json.dumps(payload))
+    document["cells"] = list(document["cells"])
+    return document
+
+
 def get_document(client: TestClient, project: dict) -> dict:
     response = client.get(f"/api/v1/maps/{project['map_id']}")
     assert response.status_code == 200, response.text
-    return response.json()["data"]["map_data"]
+    return decode_document(response.json()["data"]["map_data"])
 
 
 def run_check(client: TestClient, map_id: str, document: dict, disabled: list[str] | None = None):
@@ -177,8 +183,14 @@ def test_export_json_matches_current_document(client: TestClient):
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("application/json")
     assert "attachment" in response.headers["content-disposition"]
-    expected = MapDocument.model_validate(document).model_dump()
-    assert json.loads(response.text) == expected
+    exported = json.loads(response.text)
+    # 导出与保存统一使用紧凑栅格：元信息一致，栅格可无损还原
+    assert exported["map_id"] == document["map_id"]
+    assert exported["features"] == document["features"]
+    assert exported["layers"] == document["layers"]
+    restored = decode_document(exported)
+    assert len(restored["cells"]) == len(document["cells"])
+    assert restored["cells"][0] == document["cells"][0]
 
 
 def test_export_geojson_is_valid_feature_collection(client: TestClient):

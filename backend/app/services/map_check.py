@@ -5,7 +5,9 @@
 """
 
 from collections import deque
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
+
+from app.services.map_storage import RasterCells, TERRAIN_BY_CODE, TERRAIN_CODES
 
 RULE_DEFINITIONS = [
     {
@@ -214,6 +216,19 @@ def _check_river_elevation(document: dict[str, Any]) -> list[dict[str, Any]]:
     return issues
 
 
+def _terrain_reader(cells: Any) -> Callable[[int], Optional[str]]:
+    """按索引读取地物名；紧凑栅格直接读通道，避免逐格造字典。"""
+    if isinstance(cells, RasterCells):
+        codes = cells.codes
+        return lambda index: TERRAIN_BY_CODE.get(codes[index])
+
+    def read(index: int) -> Optional[str]:
+        cell = cells[index]
+        return cell.get("terrain") if isinstance(cell, dict) else None
+
+    return read
+
+
 def _collect_components(
     document: dict[str, Any], terrains: set[str]
 ) -> list[tuple[list[list[int]], bool, bool]]:
@@ -221,16 +236,34 @@ def _collect_components(
     width = int(document.get("width") or 0)
     height = int(document.get("height") or 0)
     cells = document.get("cells") or []
+    total = len(cells)
+
+    codes = cells.codes if isinstance(cells, RasterCells) else None
+    if codes is not None:
+        # 紧凑栅格直接比较编码，避免百万次地物名查表
+        targets: set[int] | set[str] = {TERRAIN_CODES[name] for name in terrains}
+        oceans: set[int] | set[str] = {TERRAIN_CODES[name] for name in _OCEAN_TERRAINS}
+
+        def terrain_of(index: int) -> Any:
+            return codes[index]
+
+    else:
+        targets = terrains
+        oceans = _OCEAN_TERRAINS
+        terrain_at = _terrain_reader(cells)
+
+        def terrain_of(index: int) -> Any:
+            return terrain_at(index)
+
     visited: set[int] = set()
     components: list[tuple[list[list[int]], bool, bool]] = []
 
     for y in range(height):
         for x in range(width):
             index = y * width + x
-            if index in visited or index >= len(cells):
+            if index in visited or index >= total:
                 continue
-            cell = cells[index]
-            if not isinstance(cell, dict) or cell.get("terrain") not in terrains:
+            if terrain_of(index) not in targets:
                 continue
 
             queue: deque[tuple[int, int]] = deque([(x, y)])
@@ -256,13 +289,12 @@ def _collect_components(
                     if not (0 <= next_x < width and 0 <= next_y < height):
                         continue
                     next_index = next_y * width + next_x
-                    next_cell = cells[next_index] if next_index < len(cells) else None
-                    if not isinstance(next_cell, dict):
+                    if next_index >= total:
                         continue
-                    terrain = next_cell.get("terrain")
-                    if terrain in _OCEAN_TERRAINS:
+                    next_terrain = terrain_of(next_index)
+                    if next_terrain in oceans:
                         touches_ocean = True
-                    if terrain in terrains and next_index not in visited:
+                    if next_terrain in targets and next_index not in visited:
                         visited.add(next_index)
                         queue.append((next_x, next_y))
 

@@ -4,13 +4,13 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.map import MapDocument
+from app.schemas.map import MapPayload
 
 
 class AiChatRequest(BaseModel):
     map_id: str = Field(min_length=1)
     message: str = Field(min_length=1, max_length=2000)
-    map_data: Optional[MapDocument] = None
+    map_data: Optional[MapPayload] = Field(default=None, union_mode="left_to_right")
 
     @field_validator("message")
     @classmethod
@@ -30,7 +30,7 @@ class AiExecuteRequest(BaseModel):
     map_id: str = Field(min_length=1)
     message: Optional[str] = Field(default=None, max_length=2000)
     actions: list[AiAction] = Field(min_length=1, max_length=5)
-    map_data: Optional[MapDocument] = None
+    map_data: Optional[MapPayload] = Field(default=None, union_mode="left_to_right")
 
 
 class AiOperationResult(BaseModel):

@@ -30,9 +30,14 @@ def test_catalog_matches_three_level_table():
         assert item["color"].startswith("#") and len(item["color"]) == 7
 
 
+def _cells(document: dict) -> list:
+    """生成器返回紧凑栅格，测试统一还原为逐格列表。"""
+    return list(map_storage.with_cells(document)["cells"])
+
+
 def test_generator_emits_three_level_terrains():
     document = build_demo_map_document(96, 96, 202601, "random")
-    codes = {cell["terrain"] for cell in document["cells"]}
+    codes = {cell["terrain"] for cell in _cells(document)}
     assert codes <= set(terrain.TERRAIN_CODES)
     # 一张随机地图应同时出现水域、陆地与人工地表
     assert any(code.startswith("water_") for code in codes)
@@ -73,7 +78,7 @@ def test_terrain_visibility_roundtrip_and_validation(client: TestClient):
 def test_svg_export_skips_hidden_terrain_groups():
     document = build_demo_map_document(64, 64, 7, "random")
     forest = next(
-        cell["terrain"] for cell in document["cells"] if cell["terrain"].startswith("land_forest_")
+        cell["terrain"] for cell in _cells(document) if cell["terrain"].startswith("land_forest_")
     )
     forest_color = terrain.terrain_color(forest)
 
@@ -88,10 +93,11 @@ def test_svg_export_skips_hidden_terrain_groups():
 
 def test_compact_storage_roundtrip_new_terrain_codes():
     document = build_demo_map_document(64, 64, 11, "random")
+    original_cells = _cells(document)
     encoded = map_storage.encode_map_document(document)
     decoded = map_storage.decode_map_document(encoded)
 
-    assert len(decoded["cells"]) == len(document["cells"])
-    for original, restored in zip(document["cells"], decoded["cells"]):
+    assert len(decoded["cells"]) == len(original_cells)
+    for original, restored in zip(original_cells, decoded["cells"]):
         assert restored["terrain"] == original["terrain"]
         assert abs(restored["elevation"] - original["elevation"]) <= 1e-4

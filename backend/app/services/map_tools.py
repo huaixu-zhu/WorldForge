@@ -17,9 +17,10 @@ from app.core.terrain import (
     WATER_TERRAINS,
     terrain_profile,
 )
-from app.schemas.map import MapDocument
+from app.schemas.map import CompactMapDocument, MapDocument
+from app.services import map_storage
 
-MAX_TOTAL_CELLS = 262_144
+MAX_TOTAL_CELLS = 1_048_576
 
 LAND_TERRAIN = Literal[*sorted(LAND_TERRAIN_CODES)]
 ANY_TERRAIN = Literal[*TERRAIN_CODES]
@@ -39,6 +40,21 @@ Region = Literal[
 DESTRUCTIVE_TOOLS = {"generate_map"}
 
 TERRAIN_PROFILE = {code: terrain_profile(code) for code in TERRAIN_CODES}
+
+# 按编码顺序缓存海拔/湿度，便于在栅格通道上直接写入
+CODE_ELEVATION = [
+    map_storage.clamp_value(
+        TERRAIN_PROFILE.get(map_storage.TERRAIN_BY_CODE[index], (0.5, 0.5))[0]
+    )
+    for index in range(map_storage.TERRAIN_CODE_COUNT)
+]
+CODE_MOISTURE = [
+    map_storage.clamp_value(
+        TERRAIN_PROFILE.get(map_storage.TERRAIN_BY_CODE[index], (0.5, 0.5))[1]
+    )
+    for index in range(map_storage.TERRAIN_CODE_COUNT)
+]
+WATER_CODE_SET = {map_storage.TERRAIN_CODES[code] for code in WATER_TERRAINS}
 
 
 class ToolError(Exception):
@@ -61,7 +77,7 @@ class GenerateMapArgs(BaseModel):
     @model_validator(mode="after")
     def check_cells(self):
         if self.width * self.height > MAX_TOTAL_CELLS:
-            raise ValueError("地图总格数不得超过 262,144")
+            raise ValueError("地图总格数不得超过 1,048,576")
         return self
 
 
@@ -237,22 +253,43 @@ def is_destructive(name: str) -> bool:
     return name in DESTRUCTIVE_TOOLS
 
 
+LAKE_TERRAIN_NAMES = (
+    "water_inland_lake_fresh",
+    "water_inland_lake_saline",
+    "water_inland_reservoir",
+)
+LAKE_CODE_SET = {map_storage.TERRAIN_CODES[name] for name in LAKE_TERRAIN_NAMES}
+
+
 def summarize_map(document: dict) -> dict:
+    document = map_storage.with_cells(document)
     width = int(document["width"])
     height = int(document["height"])
     cells = document["cells"]
-    counts = Counter(cell["terrain"] for cell in cells)
 
-    lake_cells = {
-        index
-        for index, cell in enumerate(cells)
-        if cell.get("terrain")
-        in {"water_inland_lake_fresh", "water_inland_lake_saline", "water_inland_reservoir"}
-    }
+    if isinstance(cells, map_storage.RasterCells):
+        codes = cells.codes
+        code_counts = Counter(codes)
+        terrain_counts = {
+            map_storage.TERRAIN_BY_CODE[code]: total
+            for code, total in code_counts.items()
+            if code in map_storage.TERRAIN_BY_CODE
+        }
+        lake_cells_set = {
+            index for index, code in enumerate(codes) if code in LAKE_CODE_SET
+        }
+    else:
+        terrain_counts = dict(Counter(cell["terrain"] for cell in cells))
+        lake_cells_set = {
+            index
+            for index, cell in enumerate(cells)
+            if cell.get("terrain") in LAKE_TERRAIN_NAMES
+        }
+
     lake_regions = 0
-    while lake_cells:
+    while lake_cells_set:
         lake_regions += 1
-        stack = [lake_cells.pop()]
+        stack = [lake_cells_set.pop()]
         while stack:
             index = stack.pop()
             x = index % width
@@ -262,8 +299,8 @@ def summarize_map(document: dict) -> dict:
                 ny = y + dy
                 if 0 <= nx < width and 0 <= ny < height:
                     neighbor = ny * width + nx
-                    if neighbor in lake_cells:
-                        lake_cells.remove(neighbor)
+                    if neighbor in lake_cells_set:
+                        lake_cells_set.remove(neighbor)
                         stack.append(neighbor)
 
     features = document.get("features", [])
@@ -275,15 +312,8 @@ def summarize_map(document: dict) -> dict:
         "name": document.get("name"),
         "seed": document.get("generation", {}).get("seed"),
         "mode": document.get("generation", {}).get("mode"),
-        "terrain_counts": dict(counts),
-        "lake_cells": sum(
-            counts.get(code, 0)
-            for code in (
-                "water_inland_lake_fresh",
-                "water_inland_lake_saline",
-                "water_inland_reservoir",
-            )
-        ),
+        "terrain_counts": terrain_counts,
+        "lake_cells": sum(terrain_counts.get(code, 0) for code in LAKE_TERRAIN_NAMES),
         "lake_regions": lake_regions,
         "feature_counts": dict(feature_counts),
         "features": [
@@ -329,11 +359,14 @@ def _region_match(region: str, x: int, y: int, width: int, height: int) -> bool:
     return False
 
 
-def _set_cell(cell: dict, terrain: str) -> None:
-    elevation, moisture = TERRAIN_PROFILE.get(terrain, (0.5, 0.5))
-    cell["elevation"] = elevation
-    cell["moisture"] = moisture
-    cell["terrain"] = terrain
+def _grid_of(document: dict) -> map_storage.RasterGrid:
+    document = map_storage.with_cells(document)
+    cells = document.get("cells")
+    width = int(document["width"])
+    height = int(document["height"])
+    if isinstance(cells, map_storage.RasterCells):
+        return cells.grid().copy()
+    return map_storage.grid_from_cells(width, height, cells or [])
 
 
 def execute_tool(name: str, arguments: dict, document: dict) -> ToolOutcome:
@@ -362,27 +395,34 @@ def execute_tool(name: str, arguments: dict, document: dict) -> ToolOutcome:
             changed=False,
         )
     if name == "validate_map":
-        try:
-            MapDocument.model_validate(document)
-            return ToolOutcome(
-                document=document,
-                summary="地图数据校验通过",
-                result={"valid": True, "errors": []},
-                changed=False,
-            )
-        except ValidationError as exc:
-            errors = [
-                {"field": ".".join(str(part) for part in item["loc"]), "message": item["msg"]}
-                for item in exc.errors()[:20]
-            ]
-            return ToolOutcome(
-                document=document,
-                summary=f"地图数据存在 {len(errors)} 个问题",
-                result={"valid": False, "errors": errors},
-                changed=False,
-            )
+        return _validate_map(document)
 
     raise ToolError(f"工具未实现：{name}")
+
+
+def _validate_map(document: dict) -> ToolOutcome:
+    try:
+        if isinstance(document.get("cells"), map_storage.RasterCells):
+            CompactMapDocument.model_validate(map_storage.public_view(document))
+        else:
+            MapDocument.model_validate(map_storage.with_cells(document))
+        return ToolOutcome(
+            document=document,
+            summary="地图数据校验通过",
+            result={"valid": True, "errors": []},
+            changed=False,
+        )
+    except ValidationError as exc:
+        errors = [
+            {"field": ".".join(str(part) for part in item["loc"]), "message": item["msg"]}
+            for item in exc.errors()[:20]
+        ]
+        return ToolOutcome(
+            document=document,
+            summary=f"地图数据存在 {len(errors)} 个问题",
+            result={"valid": False, "errors": errors},
+            changed=False,
+        )
 
 
 def _generate_map(args: GenerateMapArgs, document: dict) -> ToolOutcome:
@@ -420,17 +460,29 @@ def _generate_map(args: GenerateMapArgs, document: dict) -> ToolOutcome:
 def _modify_terrain(args: ModifyTerrainArgs, document: dict) -> ToolOutcome:
     width = int(document["width"])
     height = int(document["height"])
-    cells = [dict(cell) for cell in document["cells"]]
-    target = args.terrain
+    grid = _grid_of(document)
+    codes = grid.terrain
+    target_code = map_storage.TERRAIN_CODES[args.terrain]
+    target_is_water = args.terrain in WATER_TERRAINS
     changed = 0
 
+    def apply(index: int) -> bool:
+        nonlocal changed
+        if codes[index] == target_code:
+            return False
+        if not target_is_water and codes[index] in WATER_CODE_SET:
+            return False
+        grid.set(index, target_code, CODE_ELEVATION[target_code], CODE_MOISTURE[target_code])
+        changed += 1
+        return True
+
     if args.operation == "extend":
-        source = args.source_terrain or target
+        source_code = map_storage.TERRAIN_CODES[args.source_terrain or args.terrain]
         radius = max(1, int(round(args.strength * max(4, min(width, height) // 10))))
         frontier = [
             (index % width, index // width)
-            for index, cell in enumerate(cells)
-            if cell["terrain"] == source
+            for index, code in enumerate(codes)
+            if code == source_code
         ]
         for _ in range(radius):
             next_frontier = []
@@ -442,14 +494,8 @@ def _modify_terrain(args: ModifyTerrainArgs, document: dict) -> ToolOutcome:
                         continue
                     if not _region_match(args.region, nx, ny, width, height):
                         continue
-                    cell = cells[ny * width + nx]
-                    if cell["terrain"] == target:
-                        continue
-                    if target not in WATER_TERRAINS and cell["terrain"] in WATER_TERRAINS:
-                        continue
-                    _set_cell(cell, target)
-                    next_frontier.append((nx, ny))
-                    changed += 1
+                    if apply(ny * width + nx):
+                        next_frontier.append((nx, ny))
             if not next_frontier:
                 break
             frontier = next_frontier
@@ -458,23 +504,16 @@ def _modify_terrain(args: ModifyTerrainArgs, document: dict) -> ToolOutcome:
             for x in range(width):
                 if not _region_match(args.region, x, y, width, height):
                     continue
-                index = y * width + x
-                cell = cells[index]
-                if cell["terrain"] == target:
-                    continue
-                if target not in WATER_TERRAINS and cell["terrain"] in WATER_TERRAINS:
-                    continue
-                _set_cell(cell, target)
-                changed += 1
+                apply(y * width + x)
 
-    updated = {**document, "cells": cells}
+    updated = {**document, "cells": grid.cells()}
     return ToolOutcome(
         document=updated,
         summary=(
-            f"已将 {args.region} 区域 {changed} 格地形调整为 {target}"
+            f"已将 {args.region} 区域 {changed} 格地形调整为 {args.terrain}"
             f"（{'延伸' if args.operation == 'extend' else '替换'}）"
         ),
-        result={"changed_cells": changed, "region": args.region, "terrain": target},
+        result={"changed_cells": changed, "region": args.region, "terrain": args.terrain},
         changed=changed > 0,
     )
 

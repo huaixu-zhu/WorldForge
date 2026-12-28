@@ -10,9 +10,17 @@ import re
 from typing import Any, Optional
 
 from app.core.terrain import TERRAIN_ITEMS, terrain_color
+from app.services.map_storage import (
+    RasterCells,
+    TERRAIN_BY_CODE,
+    public_view,
+    with_cells,
+)
 
 # 颜色严格取自三级地物分类表
 TERRAIN_COLORS = {code: terrain_color(code) for code in TERRAIN_ITEMS}
+# 按编码顺序排列，便于直接读通道时 O(1) 取色
+CODE_COLORS = [TERRAIN_COLORS.get(TERRAIN_BY_CODE[index], "#4B5568") for index in range(len(TERRAIN_BY_CODE))]
 
 LAYER_TERRAIN = "layer-terrain"
 LAYER_WATER = "layer-water"
@@ -67,7 +75,8 @@ def _feature_visible(
 
 
 def export_json(document: dict[str, Any]) -> str:
-    return json.dumps(document, ensure_ascii=False, indent=2)
+    """JSON 导出统一使用紧凑栅格，百万格地图也只有几百 KB。"""
+    return json.dumps(public_view(document), ensure_ascii=False, indent=2)
 
 
 def export_geojson(document: dict[str, Any]) -> str:
@@ -143,7 +152,49 @@ def _terrain_color(visibility: dict[str, bool], cell: dict[str, Any]) -> Optiona
     return TERRAIN_COLORS.get(terrain, "#4B5568")
 
 
+def _terrain_runs(width: int, height: int, cells: Any, visibility: dict[str, bool]):
+    """按行输出连续同色区间，紧凑栅格直接读通道，避免逐格造字典。"""
+    if isinstance(cells, RasterCells):
+        codes = cells.codes
+        palette = [
+            None if _terrain_hidden(visibility, name) else CODE_COLORS[index]
+            for index, name in TERRAIN_BY_CODE.items()
+        ]
+        for y in range(height):
+            row_start = y * width
+            run_start = 0
+            current = palette[codes[row_start]]
+            for x in range(1, width + 1):
+                color = palette[codes[row_start + x]] if x < width else None
+                if color != current:
+                    if current:
+                        yield y, run_start, x - run_start, current
+                    run_start = x
+                    current = color
+        return
+
+    for y in range(height):
+        row_start = y * width
+        if row_start >= len(cells):
+            return
+        run_start = 0
+        first_cell = cells[row_start] if isinstance(cells[row_start], dict) else {}
+        current = _terrain_color(visibility, first_cell)
+        for x in range(1, width + 1):
+            color = None
+            if x < width:
+                index = row_start + x
+                cell = cells[index] if index < len(cells) and isinstance(cells[index], dict) else {}
+                color = _terrain_color(visibility, cell)
+            if color != current:
+                if current:
+                    yield y, run_start, x - run_start, current
+                run_start = x
+                current = color
+
+
 def export_svg(document: dict[str, Any]) -> str:
+    document = with_cells(document)
     width = int(document.get("width") or 1)
     height = int(document.get("height") or 1)
     cells = document.get("cells") or []
@@ -174,27 +225,11 @@ def export_svg(document: dict[str, Any]) -> str:
 
     if terrain_visible:
         parts.append(f'<g id="terrain" opacity="{terrain_opacity:.3f}" shape-rendering="crispEdges">')
-        for y in range(height):
-            row_start = y * width
-            if row_start >= len(cells):
-                break
-            run_start = 0
-            first_cell = cells[row_start] if isinstance(cells[row_start], dict) else {}
-            current_color = _terrain_color(visibility, first_cell)
-            for x in range(1, width + 1):
-                color = None
-                if x < width:
-                    index = row_start + x
-                    cell = cells[index] if index < len(cells) and isinstance(cells[index], dict) else {}
-                    color = _terrain_color(visibility, cell)
-                if color != current_color:
-                    if current_color:
-                        parts.append(
-                            f'<rect x="{run_start}" y="{y}" width="{x - run_start}" height="1" '
-                            f'fill="{current_color}"/>'
-                        )
-                    run_start = x
-                    current_color = color
+        for y, run_start, run_length, color in _terrain_runs(width, height, cells, visibility):
+            parts.append(
+                f'<rect x="{run_start}" y="{y}" width="{run_length}" height="1" '
+                f'fill="{color}"/>'
+            )
         parts.append("</g>")
 
     if water_visible:

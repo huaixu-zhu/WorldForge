@@ -8,10 +8,14 @@ from datetime import datetime, timezone
 
 from app.core.database import get_connection
 from app.core.errors import AppError
-from app.schemas.map import ProjectImportRequest
+from app.schemas.map import CompactMapDocument, ProjectImportRequest
 from app.schemas.project import ProjectCreate, ProjectUpdate
 from app.services.documents import build_blank_document
-from app.services.map_storage import decode_map_document, encode_map_document
+from app.services.map_storage import (
+    encode_map_document,
+    reidentify_stored_document,
+    stored_from_public,
+)
 
 PROJECT_SELECT = """
 SELECT p.id, p.name, p.description,
@@ -129,10 +133,8 @@ def copy_project(project_id: str, name: str | None = None) -> dict:
     new_map_id = str(uuid.uuid4())
     now = utc_now()
 
-    document = decode_map_document(map_row["map_data"])
-    document["map_id"] = new_map_id
-    document["name"] = copy_name
-    encoded_map = encode_map_document(document)
+    # 复制只改写元信息，不重新解码/压缩百万格栅格
+    encoded_map = reidentify_stored_document(map_row["map_data"], new_map_id, copy_name)
 
     with get_connection() as connection:
         connection.execute(
@@ -163,16 +165,21 @@ def copy_project(project_id: str, name: str | None = None) -> dict:
 
 
 def import_project(payload: ProjectImportRequest) -> dict:
-    """从导出的 MapDocument 导入为全新项目，避免覆盖已有项目或地图 ID。"""
+    """从导出的地图 JSON 导入为全新项目，避免覆盖已有项目或地图 ID。"""
     project_id = str(uuid.uuid4())
     map_id = str(uuid.uuid4())
     now = utc_now()
 
-    document = payload.map_data.model_dump()
+    source = payload.map_data
+    document = source.model_dump()
     project_name = payload.name or document["name"]
     document["map_id"] = map_id
     document["name"] = project_name
-    encoded_map = encode_map_document(document)
+    encoded_map = (
+        stored_from_public(document)
+        if isinstance(source, CompactMapDocument)
+        else encode_map_document(document)
+    )
 
     generation = document.get("generation") or {}
     with get_connection() as connection:

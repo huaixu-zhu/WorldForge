@@ -173,7 +173,7 @@ async function handleImportFile(event) {
       document.schema_version !== '1.0' ||
       !Number.isInteger(document.width) ||
       !Number.isInteger(document.height) ||
-      !Array.isArray(document.cells)
+      (!Array.isArray(document.cells) && !document.raster)
     ) {
       throw new Error('不是 WorldForge 导出的地图 JSON')
     }

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import DATABASE_PATH
 from app.main import app
+from app.services.map_storage import decode_map_document
 
 
 def create_project(client: TestClient, name: str = "测试大陆", width: int = 64, height: int = 64) -> dict:
@@ -19,10 +20,19 @@ def create_project(client: TestClient, name: str = "测试大陆", width: int = 
     return response.json()["data"]
 
 
+def decode_document(payload: dict) -> dict:
+    """GET/生成接口返回紧凑栅格，测试断言统一还原为逐格列表。"""
+    document = decode_map_document(json.dumps(payload))
+    document["cells"] = list(document["cells"])
+    return document
+
+
 def get_map(client: TestClient, map_id: str) -> dict:
     response = client.get(f"/api/v1/maps/{map_id}")
     assert response.status_code == 200, response.text
-    return response.json()["data"]
+    payload = response.json()["data"]
+    payload["map_data"] = decode_document(payload["map_data"])
+    return payload
 
 
 def save_map(client: TestClient, map_id: str, document: dict):
@@ -63,7 +73,7 @@ def test_create_project_validation(client: TestClient):
     cases = [
         {"name": "", "width": 64, "height": 64},
         {"name": "超宽", "width": 32, "height": 64},
-        {"name": "超大", "width": 1024, "height": 1024},
+        {"name": "超高", "width": 64, "height": 2048},
         {"name": "x" * 81, "width": 64, "height": 64},
     ]
     for payload in cases:
@@ -162,7 +172,7 @@ def test_generate_blank_mode_and_save(client: TestClient):
         json={"width": 96, "height": 96, "mode": "blank"},
     )
     assert response.status_code == 200, response.text
-    document = response.json()["data"]["map_data"]
+    document = decode_document(response.json()["data"]["map_data"])
     assert document["generation"]["mode"] == "blank"
     assert len(document["cells"]) == 96 * 96
     assert all(cell["terrain"] == "land_flat_dry_farmland" for cell in document["cells"])
@@ -179,7 +189,7 @@ def test_save_load_roundtrip_and_compact_storage(client: TestClient):
         f"/api/v1/maps/{project['map_id']}/generate",
         json={"width": 128, "height": 128, "seed": 202601},
     )
-    document = generated.json()["data"]["map_data"]
+    document = decode_document(generated.json()["data"]["map_data"])
 
     document["name"] = "持久化测试"
     document["cells"][0] = {
@@ -297,7 +307,8 @@ def test_export_json(client: TestClient):
     assert "attachment" in response.headers["content-disposition"]
     exported = response.json()
     assert exported["map_id"] == project["map_id"]
-    assert len(exported["cells"]) == 64 * 64
+    assert "raster" in exported
+    assert len(decode_document(exported)["cells"]) == 64 * 64
 
 
 def test_missing_resources_return_404(client: TestClient):
@@ -313,10 +324,12 @@ def test_missing_resources_return_404(client: TestClient):
 def test_reload_consistency_after_restart():
     with TestClient(app) as first_client:
         project = create_project(first_client, name="重启测试", width=128, height=128)
-        document = first_client.post(
-            f"/api/v1/maps/{project['map_id']}/generate",
-            json={"width": 128, "height": 128, "seed": 778899},
-        ).json()["data"]["map_data"]
+        document = decode_document(
+            first_client.post(
+                f"/api/v1/maps/{project['map_id']}/generate",
+                json={"width": 128, "height": 128, "seed": 778899},
+            ).json()["data"]["map_data"]
+        )
         document["features"].append(
             {
                 "id": "river-extra",
@@ -338,10 +351,12 @@ def test_reload_consistency_after_restart():
 
 def test_import_exported_project_roundtrip(client: TestClient):
     source = create_project(client, name="导出源项目", width=96, height=96)
-    document = client.post(
-        f"/api/v1/maps/{source['map_id']}/generate",
-        json={"width": 96, "height": 96, "seed": 424242},
-    ).json()["data"]["map_data"]
+    document = decode_document(
+        client.post(
+            f"/api/v1/maps/{source['map_id']}/generate",
+            json={"width": 96, "height": 96, "seed": 424242},
+        ).json()["data"]["map_data"]
+    )
     assert save_map(client, source["map_id"], document).status_code == 200
 
     exported = client.get(f"/api/v1/maps/{source['map_id']}/export/json").json()
@@ -386,7 +401,7 @@ def test_import_without_name_uses_document_name(client: TestClient):
     "mutate",
     [
         lambda doc: doc.update(schema_version="2.0"),
-        lambda doc: doc.update(cells=doc["cells"][:-1]),
+        lambda doc: doc["raster"].update(terrain=doc["raster"]["terrain"][:-16]),
         lambda doc: doc["features"][0].update(layer_id="layer-missing"),
         lambda doc: doc["features"][0].update(id=doc["features"][1]["id"]),
     ],
@@ -421,3 +436,43 @@ def test_import_does_not_modify_source_project(client: TestClient):
     source_document = get_map(client, source["map_id"])["map_data"]
     assert source_document["cells"][0]["terrain"] == "land_flat_dry_farmland"
     assert client.get(f"/api/v1/projects/{source['id']}").status_code == 200
+
+
+def test_large_map_uses_compact_transport(client: TestClient):
+    """1024×1024 地图必须通过紧凑栅格读写，不能逐格 JSON。"""
+    project = create_project(client, name="百万格大陆", width=1024, height=1024)
+    assert project["width"] == 1024 and project["height"] == 1024
+
+    payload = client.get(f"/api/v1/maps/{project['map_id']}")
+    assert payload.status_code == 200
+    document = payload.json()["data"]["map_data"]
+    assert document["width"] == 1024
+    assert "cells" not in document
+    assert "raster" in document
+
+    from app.services import map_storage
+
+    decoded = decode_map_document(json.dumps(document))
+    assert len(decoded["cells"]) == 1024 * 1024
+    assert decoded["cells"][0]["terrain"] == "land_flat_dry_farmland"
+
+    # 单格修改后整体回存，通道长度与地物编码必须仍被校验
+    decoded["cells"].grid().set(
+        0, map_storage.TERRAIN_CODES["land_mountain_mid"], 9000, 1200
+    )
+    compact = map_storage.public_view(decoded)
+    saved = client.put(
+        f"/api/v1/maps/{project['map_id']}", json={"map_data": compact}
+    )
+    assert saved.status_code == 200, saved.text
+
+    reloaded = client.get(f"/api/v1/maps/{project['map_id']}").json()["data"]["map_data"]
+    assert decode_map_document(json.dumps(reloaded))["cells"][0]["terrain"] == "land_mountain_mid"
+
+    broken = dict(compact)
+    broken["raster"] = {**compact["raster"], "elevation": compact["raster"]["elevation"][:-8]}
+    rejected = client.put(
+        f"/api/v1/maps/{project['map_id']}", json={"map_data": broken}
+    )
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["code"] == "VALIDATION_ERROR"

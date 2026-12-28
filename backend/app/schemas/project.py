@@ -4,12 +4,13 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-MAX_TOTAL_CELLS = 262_144
+MAX_TOTAL_CELLS = 1_048_576
+MAX_TOTAL_CELLS_TEXT = "1,048,576"
 
 
 def _validate_cells_limit(width: int, height: int) -> None:
     if width * height > MAX_TOTAL_CELLS:
-        raise ValueError("地图总格数不得超过 262,144")
+        raise ValueError(f"地图总格数不得超过 {MAX_TOTAL_CELLS_TEXT}")
 
 
 class ProjectCreate(BaseModel):

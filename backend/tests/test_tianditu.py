@@ -1,12 +1,20 @@
 ﻿"""天地图区域导入的离线测试：不访问真实瓦片服务。"""
 
 import base64
+import json
 from io import BytesIO
 
 from PIL import Image, ImageDraw
 
 from app.schemas.tianditu import BoundingBox
 from app.services import tianditu_service
+from app.services.map_storage import decode_map_document
+
+
+def decode_document(payload: dict) -> dict:
+    document = decode_map_document(json.dumps(payload))
+    document["cells"] = list(document["cells"])
+    return document
 
 
 def sample_image(size: int = 64) -> Image.Image:
@@ -155,7 +163,9 @@ def test_import_region_creates_project(client, monkeypatch):
     assert project["name"] == "天地图测试区域"
     assert project["width"] == 64 and project["height"] == 64
 
-    imported = client.get(f"/api/v1/maps/{project['map_id']}").json()["data"]["map_data"]
+    imported = decode_document(
+        client.get(f"/api/v1/maps/{project['map_id']}").json()["data"]["map_data"]
+    )
     assert imported["generation"]["mode"] == "imported"
     assert imported["generation"]["source"]["provider"] == "tianditu"
     assert imported["generation"]["source"]["basemap"] == "img"
@@ -185,7 +195,9 @@ def test_import_region_accepts_browser_image(client, monkeypatch):
     )
     assert response.status_code == 201, response.text
     project = response.json()["data"]
-    imported = client.get(f"/api/v1/maps/{project['map_id']}").json()["data"]["map_data"]
+    imported = decode_document(
+        client.get(f"/api/v1/maps/{project['map_id']}").json()["data"]["map_data"]
+    )
     assert imported["generation"]["mode"] == "imported"
     assert imported["generation"]["source"]["zoom"] == 15
     assert len(imported["cells"]) == 64 * 64

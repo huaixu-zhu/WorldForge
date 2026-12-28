@@ -5,7 +5,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.schemas.project import MAX_TOTAL_CELLS
+from app.schemas.project import MAX_TOTAL_CELLS, MAX_TOTAL_CELLS_TEXT
 
 Basemap = Literal["img", "vec", "ter"]
 
@@ -41,8 +41,8 @@ class TiandituPlanRequest(BaseModel):
 
 class TiandituImportRequest(BaseModel):
     name: Optional[str] = Field(default=None, max_length=80)
-    width: int = Field(default=256, ge=64, le=512)
-    height: int = Field(default=256, ge=64, le=512)
+    width: int = Field(default=256, ge=64, le=1024)
+    height: int = Field(default=256, ge=64, le=1024)
     basemap: Basemap = "img"
     bbox: BoundingBox
     # 浏览器直连天地图时上传的拼接图（data URL 或 base64），提供后后端不再访问上游
@@ -65,5 +65,5 @@ class TiandituImportRequest(BaseModel):
     @model_validator(mode="after")
     def check_cells(self):
         if self.width * self.height > MAX_TOTAL_CELLS:
-            raise ValueError("地图总格数不得超过 262,144")
+            raise ValueError(f"地图总格数不得超过 {MAX_TOTAL_CELLS_TEXT}")
         return self

@@ -332,6 +332,7 @@ async function submit() {
           <el-option :value="128" label="128 × 128" />
           <el-option :value="256" label="256 × 256" />
           <el-option :value="512" label="512 × 512" />
+          <el-option :value="1024" label="1024 × 1024" />
         </el-select>
 
         <div class="td-selection">
