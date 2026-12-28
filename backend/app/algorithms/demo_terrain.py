@@ -175,6 +175,7 @@ def _build_default_layers():
         {"id": "layer-terrain", "name": "地物栅格", "type": "terrain", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 0},
         {"id": "layer-water", "name": "水文", "type": "water", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 1},
         {"id": "layer-annotation", "name": "标注", "type": "annotation", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 2},
+        {"id": "layer-custom", "name": "自定义矢量", "type": "custom", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 3},
     ]
 
 

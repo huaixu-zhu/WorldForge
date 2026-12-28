@@ -349,6 +349,20 @@ def _check_mountain_region(document: dict[str, Any]) -> list[dict[str, Any]]:
     return issues
 
 
+def _flatten_points(geometry_type: Any, coordinates: Any) -> Optional[list[Any]]:
+    """把几何坐标展开为点列表；结构非法时返回 None。"""
+    if not isinstance(coordinates, list) or not coordinates:
+        return None
+    if geometry_type == "Polygon":
+        points: list[Any] = []
+        for ring in coordinates:
+            if not isinstance(ring, list) or not ring:
+                return None
+            points.extend(ring)
+        return points
+    return coordinates
+
+
 def _check_feature_properties(document: dict[str, Any]) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
     width = int(document.get("width") or 0)
@@ -400,7 +414,8 @@ def _check_feature_properties(document: dict[str, Any]) -> list[dict[str, Any]]:
                 )
             )
 
-        expected_geometry = "Point" if feature_type == "marker" else "LineString"
+        expected_geometry = {"marker": "Point", "river": "LineString"}.get(feature_type)
+        geometry_type = geometry.get("type")
         if feature_type not in {"river", "marker", "region"}:
             issues.append(
                 _issue(
@@ -410,7 +425,17 @@ def _check_feature_properties(document: dict[str, Any]) -> list[dict[str, Any]]:
                     feature,
                 )
             )
-        elif feature_type != "region" and geometry.get("type") != expected_geometry:
+        elif feature_type == "region":
+            if geometry_type not in {"Polygon", "LineString"}:
+                issues.append(
+                    _issue(
+                        "feature_properties",
+                        "error",
+                        "region 要素的几何类型应为 Polygon 或 LineString。",
+                        feature,
+                    )
+                )
+        elif geometry_type != expected_geometry:
             issues.append(
                 _issue(
                     "feature_properties",
@@ -420,18 +445,24 @@ def _check_feature_properties(document: dict[str, Any]) -> list[dict[str, Any]]:
                 )
             )
 
-        if not isinstance(coordinates, list) or not coordinates:
+        points = _flatten_points(geometry_type, coordinates)
+        if not isinstance(coordinates, list) or not coordinates or points is None:
             issues.append(
-                _issue("feature_properties", "error", "要素缺少几何坐标。", feature)
+                _issue("feature_properties", "error", "要素缺少几何坐标或结构无效。", feature)
             )
         else:
-            invalid = False
-            for point in coordinates:
+            for index, point in enumerate(points):
                 if not isinstance(point, list) or len(point) < 2:
-                    invalid = True
+                    issues.append(
+                        _issue(
+                            "feature_properties",
+                            "error",
+                            f"要素第 {index + 1} 个坐标格式无效。",
+                            feature,
+                        )
+                    )
                     break
                 if not _in_bounds(document, float(point[0]), float(point[1])):
-                    invalid = True
                     issues.append(
                         _issue(
                             "feature_properties",
@@ -442,8 +473,6 @@ def _check_feature_properties(document: dict[str, Any]) -> list[dict[str, Any]]:
                         )
                     )
                     break
-            if invalid and len(issues) >= _MAX_ISSUES_PER_RULE:
-                break
 
         if not isinstance(properties, dict):
             issues.append(

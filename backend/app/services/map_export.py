@@ -17,6 +17,7 @@ TERRAIN_COLORS = {code: terrain_color(code) for code in TERRAIN_ITEMS}
 LAYER_TERRAIN = "layer-terrain"
 LAYER_WATER = "layer-water"
 LAYER_ANNOTATION = "layer-annotation"
+LAYER_CUSTOM = "layer-custom"
 
 EXPORT_MEDIA_TYPES = {
     "json": "application/json",
@@ -48,7 +49,12 @@ def _feature_visible(
     layers: dict[str, dict[str, Any]], feature: dict[str, Any]
 ) -> tuple[bool, float]:
     feature_type = feature.get("type")
-    target = LAYER_WATER if feature_type == "river" else LAYER_ANNOTATION
+    if feature_type == "river":
+        target = LAYER_WATER
+    elif feature_type == "region":
+        target = LAYER_CUSTOM
+    else:
+        target = LAYER_ANNOTATION
     visible, opacity = _layer_style(layers, target)
     layer_id = feature.get("layer_id")
     if layer_id and layer_id in layers:
@@ -74,7 +80,7 @@ def export_geojson(document: dict[str, Any]) -> str:
         geometry = feature.get("geometry") or {}
         geometry_type = geometry.get("type")
         coordinates = geometry.get("coordinates")
-        if geometry_type not in {"Point", "LineString"} or not coordinates:
+        if geometry_type not in {"Point", "LineString", "Polygon"} or not coordinates:
             continue
 
         layer_id = feature.get("layer_id")
@@ -147,6 +153,7 @@ def export_svg(document: dict[str, Any]) -> str:
     terrain_visible, terrain_opacity = _layer_style(layers, LAYER_TERRAIN)
     water_visible, water_opacity = _layer_style(layers, LAYER_WATER)
     annotation_visible, annotation_opacity = _layer_style(layers, LAYER_ANNOTATION)
+    custom_visible, custom_opacity = _layer_style(layers, LAYER_CUSTOM)
 
     parts = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -217,6 +224,39 @@ def export_svg(document: dict[str, Any]) -> str:
             )
         parts.append("</g>")
 
+    if custom_visible:
+        parts.append(f'<g id="custom" opacity="{custom_opacity:.3f}">')
+        for feature in document.get("features") or []:
+            if not isinstance(feature, dict) or feature.get("type") != "region":
+                continue
+            visible, _opacity = _feature_visible(layers, feature)
+            if not visible:
+                continue
+            geometry = feature.get("geometry") or {}
+            geometry_type = geometry.get("type")
+            coordinates = geometry.get("coordinates") or []
+            if geometry_type not in {"Polygon", "LineString"} or not coordinates:
+                continue
+            properties = feature.get("properties") or {}
+            color = str(properties.get("color") or "#e8c87a")
+            solid = str(properties.get("fill") or "") == "solid"
+            ring = coordinates[0] if geometry_type == "Polygon" else coordinates
+            points = " ".join(
+                f"{float(point[0]) + 0.5:.2f},{float(point[1]) + 0.5:.2f}"
+                for point in ring
+                if isinstance(point, list) and len(point) >= 2
+            )
+            tag = "polygon" if geometry_type == "Polygon" else "polyline"
+            fill = color if solid else "none"
+            fill_opacity = "0.32" if solid else "0"
+            parts.append(
+                f'<{tag} points="{points}" fill="{fill}" fill-opacity="{fill_opacity}" '
+                f'stroke="{color}" stroke-width="{max(0.8, min(width, height) / 400):.2f}">'
+                f"<title>{_svg_escape(feature.get('name') or feature.get('id'))}</title>"
+                f"</{tag}>"
+            )
+        parts.append("</g>")
+
     if annotation_visible:
         parts.append(f'<g id="annotation" opacity="{annotation_opacity:.3f}">')
         radius = max(2.0, min(width, height) / 90)
@@ -224,7 +264,7 @@ def export_svg(document: dict[str, Any]) -> str:
         for feature in document.get("features") or []:
             if not isinstance(feature, dict):
                 continue
-            if feature.get("type") not in {"marker", "region"}:
+            if feature.get("type") != "marker":
                 continue
             visible, _opacity = _feature_visible(layers, feature)
             if not visible:
@@ -233,32 +273,19 @@ def export_svg(document: dict[str, Any]) -> str:
             if not coordinates:
                 continue
 
-            if feature.get("type") == "marker":
-                point = coordinates[0]
-                x = float(point[0]) + 0.5
-                y = float(point[1]) + 0.5
-                label = feature.get("name") or feature.get("id")
-                parts.append(
-                    f'<g><title>{_svg_escape(label)}</title>'
-                    f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius + 1.2:.2f}" fill="#0b0e13" fill-opacity="0.65"/>'
-                    f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius:.2f}" fill="#7fe0b5"/>'
-                    f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius * 0.42:.2f}" fill="#0d2b24"/>'
-                    f'<text x="{x + radius + 2:.2f}" y="{y + font_size * 0.35:.2f}" '
-                    f'font-size="{font_size:.2f}" fill="#e9eef5">{_svg_escape(label)}</text>'
-                    "</g>"
-                )
-            else:
-                points = " ".join(
-                    f"{float(point[0]) + 0.5:.2f},{float(point[1]) + 0.5:.2f}"
-                    for point in coordinates
-                    if isinstance(point, list) and len(point) >= 2
-                )
-                parts.append(
-                    f'<polyline points="{points}" fill="none" stroke="#e8c87a" '
-                    f'stroke-width="{max(0.8, radius / 2):.2f}" stroke-dasharray="3 2">'
-                    f"<title>{_svg_escape(feature.get('name') or feature.get('id'))}</title>"
-                    "</polyline>"
-                )
+            point = coordinates[0]
+            x = float(point[0]) + 0.5
+            y = float(point[1]) + 0.5
+            label = feature.get("name") or feature.get("id")
+            parts.append(
+                f'<g><title>{_svg_escape(label)}</title>'
+                f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius + 1.2:.2f}" fill="#0b0e13" fill-opacity="0.65"/>'
+                f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius:.2f}" fill="#7fe0b5"/>'
+                f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{radius * 0.42:.2f}" fill="#0d2b24"/>'
+                f'<text x="{x + radius + 2:.2f}" y="{y + font_size * 0.35:.2f}" '
+                f'font-size="{font_size:.2f}" fill="#e9eef5">{_svg_escape(label)}</text>'
+                "</g>"
+            )
         parts.append("</g>")
 
     parts.append(

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { MapRenderer } from '@/map/MapRenderer'
 import { editorStore } from '@/stores/editorStore'
+import { brushShapeOf, terrainColor } from '@/constants/terrain'
 
 const state = editorStore.state
 const tool = editorStore.currentTool
@@ -14,6 +15,22 @@ let rendererToken = 0
 
 const errorText = computed(() => state.docError || renderError.value)
 const showLoading = computed(() => !state.document && !errorText.value)
+
+function currentToolConfig() {
+  const active = tool.value
+  return {
+    brush: Boolean(active.brush) && active.key !== 'eraser',
+    eraser: active.key === 'eraser',
+    select: active.key === 'select',
+    vector: Boolean(active.vector),
+    vectorMode: state.vectorMode,
+    vectorFill: state.vectorFill,
+    vectorColor: state.vectorColor,
+    brushShape: active.key === 'eraser' ? 'round' : brushShapeOf(state.activeTerrain),
+    brushSize: state.brushSize,
+    terrainColor: terrainColor(state.activeTerrain),
+  }
+}
 
 function syncLayers() {
   rendererRef.value?.setLayers(state.layers)
@@ -29,13 +46,32 @@ async function createRenderer() {
   const renderer = new MapRenderer({
     host: hostRef.value,
     mapDocument: documentAtStart,
+    features: state.features,
     layers: state.layers,
     terrainVisibility: state.terrainVisibility,
+    toolConfig: currentToolConfig(),
+    selectedFeatureId: state.selectedFeatureId,
     onCursor: ({ inside, x, y }) => {
       editorStore.setCursor(inside ? x : null, inside ? y : null)
     },
     onZoom: (percent) => {
       editorStore.setZoom(percent)
+    },
+    onPaintStart: () => {
+      editorStore.beginStroke(state.toolKey === 'eraser' ? 'erase' : 'paint')
+    },
+    onPaintMove: ({ x, y, fromX, fromY }) => {
+      const indices = editorStore.paintStroke(x, y, fromX, fromY)
+      if (indices.length) rendererRef.value?.patchTerrain(indices)
+    },
+    onPaintEnd: () => {
+      editorStore.endStroke()
+    },
+    onSelectFeature: (id) => {
+      editorStore.selectFeature(id)
+    },
+    onCreateVector: (geometry) => {
+      editorStore.addVectorFeature(geometry)
     },
   })
 
@@ -112,6 +148,34 @@ watch(
   () => state.terrainVisibility,
   (visibility) => rendererRef.value?.setTerrainVisibility(visibility),
   { deep: true },
+)
+
+watch(
+  () => state.features,
+  (features) => rendererRef.value?.setFeatures(features),
+  { deep: true },
+)
+
+watch(
+  () => state.selectedFeatureId,
+  (id) => rendererRef.value?.setSelectedFeature(id),
+)
+
+watch(
+  () => state.revision,
+  () => rendererRef.value?.refreshTerrain(),
+)
+
+watch(
+  () => [
+    state.toolKey,
+    state.brushSize,
+    state.activeTerrain,
+    state.vectorMode,
+    state.vectorFill,
+    state.vectorColor,
+  ],
+  () => rendererRef.value?.setToolConfig(currentToolConfig()),
 )
 
 onMounted(() => {
@@ -198,8 +262,7 @@ onBeforeUnmount(() => {
         <span class="canvas-footnote__key">原点</span>左上
       </span>
       <span class="canvas-footnote__item">
-        <span class="canvas-footnote__key">索引</span>
-        <span class="wf-mono">i = y × w + x</span>
+        <span class="canvas-footnote__key">平移</span>中键 / 右键拖动
       </span>
       <span class="canvas-footnote__item">
         <span class="canvas-footnote__key">渲染</span>PixiJS

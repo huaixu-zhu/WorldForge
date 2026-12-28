@@ -1,26 +1,64 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import ToolIcon from './ToolIcon.vue'
 import { editorStore as store } from '@/stores/editorStore'
-import { EDITOR_TOOLS } from '@/constants/tools'
+import { EDITOR_TOOLS, VECTOR_MODES } from '@/constants/tools'
 import {
+  BRUSH_SHAPE_LABELS,
   DEFAULT_TERRAIN,
   TERRAIN_MAP,
   TERRAIN_TREE,
+  brushShapeOf,
   terrainColor,
 } from '@/constants/terrain'
 
 const state = store.state
 const tool = store.currentTool
 
+const GROUP_SHORT = {
+  water: '水域',
+  land: '陆地',
+  urban: '人工地表',
+}
+
 const activeGroup = ref('land')
+const collapsedSubgroups = ref(new Set())
 
 const showTerrainPalette = computed(() => Boolean(tool.value.brush) && tool.value.key !== 'eraser')
-const markerCount = computed(() => state.features.filter((feature) => feature.type === 'marker').length)
 const activeTerrain = computed(() => TERRAIN_MAP[state.activeTerrain] ?? TERRAIN_MAP[DEFAULT_TERRAIN])
 const currentGroup = computed(
   () => TERRAIN_TREE.find((group) => group.id === activeGroup.value) ?? TERRAIN_TREE[0],
+)
+const brushShape = computed(() => brushShapeOf(state.activeTerrain))
+const regionCount = computed(() => store.regionFeatures.value.length)
+const riverCount = computed(() => state.features.filter((item) => item.type === 'river').length)
+const markerCount = computed(() => state.features.filter((item) => item.type === 'marker').length)
+
+const brushSize = computed({
+  get: () => state.brushSize,
+  set: (value) => store.setBrushSize(value),
+})
+
+const vectorColor = computed({
+  get: () => state.vectorColor,
+  set: (value) => store.setVectorColor(value),
+})
+
+const brushPreviewStyle = computed(() => {
+  const size = 10 + state.brushSize * 3.4
+  const color = tool.value.key === 'eraser' ? '#8b95aa' : terrainColor(state.activeTerrain)
+  return {
+    width: `${size}px`,
+    height: `${size}px`,
+    background: tool.value.key === 'eraser' ? 'transparent' : color,
+    borderColor:
+      tool.value.key === 'eraser' ? 'rgba(233, 236, 244, 0.55)' : 'rgba(255, 255, 255, 0.75)',
+  }
+})
+
+const brushShapeText = computed(() => BRUSH_SHAPE_LABELS[brushShape.value] ?? '圆形')
+const vectorModeHint = computed(
+  () => VECTOR_MODES.find((item) => item.key === state.vectorMode)?.hint ?? '',
 )
 
 watch(
@@ -31,26 +69,37 @@ watch(
   },
 )
 
-const brushSize = computed({
-  get: () => state.brushSize,
-  set: (value) => store.setBrushSize(value),
-})
+watch(
+  () => state.toolKey,
+  () => {
+    const currentTool = tool.value
+    if (currentTool.group) activeGroup.value = currentTool.group
+  },
+  { immediate: true },
+)
 
-const brushPreviewStyle = computed(() => {
-  const size = 10 + state.brushSize * 3.4
-  const color = tool.value.key === 'eraser' ? '#8b95aa' : terrainColor(state.activeTerrain)
-  return {
-    width: `${size}px`,
-    height: `${size}px`,
-    background: tool.value.key === 'eraser' ? 'transparent' : color,
-    borderColor: tool.value.key === 'eraser' ? 'rgba(233, 236, 244, 0.55)' : 'rgba(255, 255, 255, 0.75)',
+function isSubgroupCollapsed(id) {
+  return collapsedSubgroups.value.has(id)
+}
+
+function toggleSubgroup(id) {
+  const next = new Set(collapsedSubgroups.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  collapsedSubgroups.value = next
+}
+
+function selectGroup(id) {
+  activeGroup.value = id
+  const group = TERRAIN_TREE.find((item) => item.id === id)
+  const currentTool = tool.value
+  if (currentTool.group && currentTool.group !== id) {
+    const target = EDITOR_TOOLS.find((item) => item.group === id)
+    if (target) store.setTool(target.key)
   }
-})
-
-function handleTool(nextTool) {
-  store.setTool(nextTool.key)
-  if (nextTool.key === 'river') {
-    ElMessage.info('河流绘制将在 P1 版本提供，当前可查看已有河流要素')
+  if (group && !group.children.some((child) => child.children.some((item) => item.code === state.activeTerrain))) {
+    const first = group.children[0]?.children[0]
+    if (first) store.setTerrain(first.code)
   }
 }
 </script>
@@ -64,7 +113,7 @@ function handleTool(nextTool) {
         type="button"
         class="tool-btn"
         :class="{ 'tool-btn--active': state.toolKey === item.key }"
-        @click="handleTool(item)"
+        @click="store.setTool(item.key)"
       >
         <ToolIcon :name="item.key" :size="21" />
         <span class="tool-btn__label">{{ item.label }}</span>
@@ -96,15 +145,29 @@ function handleTool(nextTool) {
               type="button"
               class="level1-tab"
               :class="{ 'level1-tab--active': activeGroup === group.id }"
-              @click="activeGroup = group.id"
+              @click="selectGroup(group.id)"
             >
-              {{ group.label }}
+              {{ GROUP_SHORT[group.id] || group.label }}
             </button>
           </div>
 
           <div v-for="level2 in currentGroup.children" :key="level2.id" class="terrain-group">
-            <div class="terrain-group__label">{{ level2.label }}</div>
-            <div class="terrain-grid">
+            <button
+              type="button"
+              class="terrain-group__head"
+              @click="toggleSubgroup(level2.id)"
+            >
+              <el-icon
+                class="terrain-group__chevron"
+                :class="{ 'is-open': !isSubgroupCollapsed(level2.id) }"
+              >
+                <ArrowRight />
+              </el-icon>
+              <span class="terrain-group__label">{{ level2.label }}</span>
+              <span class="terrain-group__count wf-mono">{{ level2.children.length }}</span>
+            </button>
+
+            <div v-if="!isSubgroupCollapsed(level2.id)" class="terrain-grid">
               <button
                 v-for="item in level2.children"
                 :key="item.code"
@@ -119,12 +182,18 @@ function handleTool(nextTool) {
               </button>
             </div>
           </div>
+
+          <div class="brush-shape">
+            <span>笔刷形态</span>
+            <b>{{ brushShapeText }}</b>
+            <em v-if="brushShape === 'line'">河流与道路会沿拖动方向延伸</em>
+          </div>
         </div>
       </template>
 
       <div v-if="tool.brush" class="panel-block">
         <div class="panel-block__head">
-          <span>笔刷大小</span>
+          <span>{{ tool.key === 'eraser' ? '擦除范围' : '笔刷大小' }}</span>
           <em class="wf-mono">{{ state.brushSize }} 格</em>
         </div>
         <el-slider v-model="brushSize" :min="1" :max="16" :show-tooltip="false" />
@@ -135,24 +204,10 @@ function handleTool(nextTool) {
           <span class="brush-preview__text">
             {{
               tool.key === 'eraser'
-                ? '擦除后恢复为旱作耕地'
-                : `笔刷 ${state.brushSize} × ${state.brushSize} 格 · ${activeTerrain.label}`
+                ? '擦除后恢复为打开项目时的原始地物，可撤销'
+                : `${brushShapeText}笔刷 · ${activeTerrain.label}`
             }}
           </span>
-        </div>
-      </div>
-
-      <div v-else-if="tool.key === 'city'" class="panel-block">
-        <div class="tip-card">
-          <span class="tip-card__icon"><ToolIcon name="city" :size="16" /></span>
-          <div>
-            <strong>城市标记</strong>
-            <p>演示地图中的城市标记已在画布上渲染，放置与编辑将在要素编辑阶段接入。</p>
-          </div>
-        </div>
-        <div class="panel-row">
-          <span>已有城市</span>
-          <b class="wf-mono">{{ markerCount }} 个</b>
         </div>
       </div>
 
@@ -160,31 +215,86 @@ function handleTool(nextTool) {
         <div class="tip-card">
           <span class="tip-card__icon"><ToolIcon name="select" :size="16" /></span>
           <div>
-            <strong>选择地图要素</strong>
-            <p>在右侧属性面板的要素列表中点击河流或城市标记，查看对应属性。</p>
+            <strong>选择与属性编辑</strong>
+            <p>点击画布上的自定义区域、河流或标记即可选中；拖动空白处平移视图。</p>
           </div>
         </div>
         <div class="panel-row">
-          <span>可编辑要素</span>
-          <b class="wf-mono">{{ state.features.length }} 个</b>
+          <span>自定义区域</span>
+          <b class="wf-mono">{{ regionCount }} 个</b>
+        </div>
+        <div class="panel-row">
+          <span>河流 / 标记</span>
+          <b class="wf-mono">{{ riverCount }} / {{ markerCount }}</b>
         </div>
       </div>
 
-      <div v-else-if="tool.key === 'river'" class="panel-block">
-        <span class="p1-tag">P1 规划中</span>
-        <p class="p1-desc">
-          河流作为独立线要素保存，坐标使用地图格坐标。当前版本仅支持查看已有河流，
-          绘制与编辑将在 P1 版本开放。
-        </p>
+      <div v-else-if="tool.vector" class="panel-block">
+        <div class="panel-block__head">
+          <span>绘制方式</span>
+          <em>{{ vectorModeHint }}</em>
+        </div>
+        <div class="vector-modes">
+          <button
+            v-for="mode in VECTOR_MODES"
+            :key="mode.key"
+            type="button"
+            class="vector-mode"
+            :class="{ 'vector-mode--active': state.vectorMode === mode.key }"
+            @click="store.setVectorMode(mode.key)"
+          >
+            {{ mode.label }}
+          </button>
+        </div>
+
         <div class="panel-row">
-          <span>已有河流</span>
-          <b class="wf-mono">{{ state.features.filter((item) => item.type === 'river').length }} 条</b>
+          <span>填充样式</span>
+          <span class="segmented">
+            <button
+              type="button"
+              :class="{ 'is-active': state.vectorFill }"
+              @click="store.setVectorFill(true)"
+            >
+              实心
+            </button>
+            <button
+              type="button"
+              :class="{ 'is-active': !state.vectorFill }"
+              @click="store.setVectorFill(false)"
+            >
+              空心
+            </button>
+          </span>
+        </div>
+
+        <div class="panel-row">
+          <span>区域颜色</span>
+          <el-color-picker v-model="vectorColor" size="small" />
+        </div>
+
+        <div class="tip-card tip-card--soft">
+          <span class="tip-card__icon"><ToolIcon name="vector" :size="16" /></span>
+          <div>
+            <strong>创建后可编辑属性表</strong>
+            <p>拖动为矩形/圆形，多边形逐点单击，回到起点或双击闭合。Esc 取消，中键或右键拖动平移。</p>
+          </div>
+        </div>
+
+        <div class="panel-row">
+          <span>已创建区域</span>
+          <b class="wf-mono">{{ regionCount }} 个</b>
         </div>
       </div>
 
       <div class="tool-panel__foot">
         <span class="wf-dot" />
-        已完成渲染、缩放与坐标查看；地形绘制将在下一步接入
+        {{
+          tool.vector
+            ? '属性表位于右侧「属性表」标签'
+            : tool.key === 'eraser'
+              ? '撤销快捷键 Ctrl / ⌘ + Z'
+              : '绘制结果实时写入地图数据'
+        }}
       </div>
     </div>
   </aside>
@@ -202,9 +312,10 @@ function handleTool(nextTool) {
 .tool-rail {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   width: var(--wf-tool-rail);
   padding: 10px 8px;
+  overflow-y: auto;
   border-right: 1px solid var(--wf-border-soft);
   background: #10141a;
 }
@@ -215,7 +326,7 @@ function handleTool(nextTool) {
   flex-direction: column;
   gap: 3px;
   align-items: center;
-  padding: 9px 4px 7px;
+  padding: 8px 3px 6px;
   color: var(--wf-text-3);
   cursor: pointer;
   border: 1px solid transparent;
@@ -231,19 +342,20 @@ function handleTool(nextTool) {
 
 .tool-btn__label {
   display: block;
-  max-width: 100%;
+  width: 100%;
   overflow: hidden;
-  font-size: 10px;
+  font-size: 9.5px;
   line-height: 1.2;
   letter-spacing: 0;
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tool-btn__key {
   position: absolute;
-  top: 4px;
-  right: 5px;
+  top: 3px;
+  right: 4px;
   font-family: var(--wf-mono);
   font-size: 8.5px;
   color: var(--wf-text-4);
@@ -264,8 +376,8 @@ function handleTool(nextTool) {
 
 .tool-btn--active::before {
   position: absolute;
-  top: 10px;
-  bottom: 10px;
+  top: 8px;
+  bottom: 8px;
   left: -9px;
   width: 2px;
   content: '';
@@ -327,6 +439,7 @@ function handleTool(nextTool) {
 
 .panel-block__head {
   display: flex;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 6px;
@@ -336,6 +449,7 @@ function handleTool(nextTool) {
 
 .panel-block__head em {
   font-style: normal;
+  text-align: right;
   color: #c3bbff;
 }
 
@@ -364,12 +478,48 @@ function handleTool(nextTool) {
 }
 
 .terrain-group {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
+}
+
+.terrain-group__head {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: 100%;
+  padding: 3px 2px;
+  font-size: 10px;
+  color: var(--wf-text-4);
+  text-align: left;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+
+.terrain-group__head:hover {
+  color: var(--wf-text-2);
+}
+
+.terrain-group__chevron {
+  flex: none;
+  font-size: 9px;
+  transition: transform 0.15s ease;
+}
+
+.terrain-group__chevron.is-open {
+  transform: rotate(90deg);
 }
 
 .terrain-group__label {
-  margin-bottom: 4px;
-  font-size: 10px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terrain-group__count {
+  flex: none;
+  font-size: 9px;
   color: var(--wf-text-4);
 }
 
@@ -377,13 +527,14 @@ function handleTool(nextTool) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
+  margin-top: 2px;
 }
 
 .terrain-item {
   display: flex;
   gap: 6px;
   align-items: center;
-  padding: 5px 5px;
+  padding: 5px;
   font-size: 10px;
   color: var(--wf-text-3);
   cursor: pointer;
@@ -426,6 +577,30 @@ function handleTool(nextTool) {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), inset 0 0 0 1px rgba(0, 0, 0, 0.3);
 }
 
+.brush-shape {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  padding-top: 6px;
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--wf-text-4);
+  border-top: 1px dashed var(--wf-border-soft);
+}
+
+.brush-shape b {
+  font-weight: 500;
+  color: #c3bbff;
+}
+
+.brush-shape em {
+  flex-basis: 100%;
+  font-style: normal;
+  line-height: 1.5;
+  color: var(--wf-text-4);
+}
+
 .panel-block :deep(.el-slider) {
   --el-slider-height: 4px;
   --el-slider-button-size: 12px;
@@ -447,8 +622,7 @@ function handleTool(nextTool) {
   height: 40px;
   border: 1px solid var(--wf-border);
   border-radius: 6px;
-  background:
-    repeating-linear-gradient(45deg, #141920 0 4px, #171d25 4px 8px);
+  background: repeating-linear-gradient(45deg, #141920 0 4px, #171d25 4px 8px);
 }
 
 .brush-preview__dot {
@@ -470,6 +644,10 @@ function handleTool(nextTool) {
   border: 1px solid var(--wf-border);
   border-radius: 8px;
   background: var(--wf-bg-soft);
+}
+
+.tip-card--soft {
+  margin-top: 10px;
 }
 
 .tip-card__icon {
@@ -499,6 +677,7 @@ function handleTool(nextTool) {
 
 .panel-row {
   display: flex;
+  gap: 10px;
   align-items: center;
   justify-content: space-between;
   padding-top: 8px;
@@ -511,21 +690,53 @@ function handleTool(nextTool) {
   color: var(--wf-text-2);
 }
 
-.p1-tag {
-  display: inline-block;
-  padding: 1px 7px;
-  margin-bottom: 8px;
-  font-size: 10px;
-  color: #e6bf74;
-  border: 1px solid rgba(232, 179, 74, 0.35);
-  border-radius: 4px;
-  background: rgba(232, 179, 74, 0.1);
+.vector-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 6px;
 }
 
-.p1-desc {
+.vector-mode {
+  padding: 7px 4px;
   font-size: 10.5px;
-  line-height: 1.65;
-  color: var(--wf-text-4);
+  color: var(--wf-text-3);
+  cursor: pointer;
+  border: 1px solid var(--wf-border);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.vector-mode:hover {
+  color: var(--wf-text-2);
+  background: var(--wf-hover);
+}
+
+.vector-mode--active {
+  color: #d6d0ff;
+  border-color: rgba(109, 92, 255, 0.45);
+  background: var(--wf-accent-soft);
+}
+
+.segmented {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--wf-border);
+  border-radius: 6px;
+}
+
+.segmented button {
+  padding: 4px 10px;
+  font-size: 10px;
+  color: var(--wf-text-3);
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+
+.segmented button.is-active {
+  color: #d6d0ff;
+  background: var(--wf-accent-soft);
 }
 
 .tool-panel__foot {

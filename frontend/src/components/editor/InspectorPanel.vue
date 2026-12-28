@@ -1,11 +1,14 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import ToolIcon from './ToolIcon.vue'
 import LayerPanel from './LayerPanel.vue'
 import GenerationPanel from './GenerationPanel.vue'
 import MapCheckPanel from './MapCheckPanel.vue'
+import VectorTable from './VectorTable.vue'
 import { editorStore as store } from '@/stores/editorStore'
 import { formatNumber } from '@/utils/format'
+import { featureArea } from '@/map/geometry'
 
 const emit = defineEmits(['regenerate'])
 
@@ -15,10 +18,23 @@ const activeTab = ref('properties')
 
 const tabs = [
   { key: 'properties', label: '属性' },
+  { key: 'table', label: '属性表' },
   { key: 'layers', label: '图层' },
   { key: 'params', label: '生成参数' },
   { key: 'check', label: '检查' },
 ]
+
+const FEATURE_LABELS = {
+  river: '河流（线要素）',
+  marker: '城市标记（点要素）',
+  region: '自定义区域（面要素）',
+}
+
+const ELEMENT_LABELS = {
+  river: '线要素',
+  marker: '点要素',
+  region: '面要素',
+}
 
 const visibleLayerCount = computed(() => state.layers.filter((layer) => layer.visible).length)
 const cellCount = computed(() => formatNumber(state.width * state.height))
@@ -28,9 +44,10 @@ const modeLabel = computed(() => {
   return '空白底图'
 })
 
-const featureTypeLabel = computed(() =>
-  selected.value?.type === 'river' ? '河流（线要素）' : '城市标记（点要素）',
+const featureTypeLabel = computed(
+  () => FEATURE_LABELS[selected.value?.type] ?? '未知要素',
 )
+const featureElementLabel = computed(() => ELEMENT_LABELS[selected.value?.type] ?? '要素')
 
 const featureCoordText = computed(() => {
   const feature = selected.value
@@ -41,6 +58,11 @@ const featureCoordText = computed(() => {
     const last = coordinates[coordinates.length - 1] ?? [0, 0]
     return `(${first[0]}, ${first[1]}) → (${last[0]}, ${last[1]}) · ${coordinates.length} 点`
   }
+  if (feature.type === 'region') {
+    const ring = coordinates[0] ?? []
+    const area = featureArea(feature)
+    return `${Math.max(0, ring.length - 1)} 顶点 · ${area.toFixed(1)} 格²`
+  }
   const point = coordinates[0] ?? [0, 0]
   return `(${point[0]}, ${point[1]})`
 })
@@ -49,14 +71,44 @@ function layerName(layerId) {
   return state.layers.find((layer) => layer.id === layerId)?.name ?? '—'
 }
 
+function featureIcon(feature) {
+  if (feature.type === 'river') return 'river'
+  if (feature.type === 'region') return 'vector'
+  return 'city'
+}
+
+function featureTypeShort(feature) {
+  if (feature.type === 'river') return '河流'
+  if (feature.type === 'region') return '矢量区域'
+  return '城市'
+}
+
 function featureSummary(feature) {
   const coordinates = feature.geometry?.coordinates ?? []
   if (feature.type === 'river') {
     const first = coordinates[0] ?? [0, 0]
     return `${first[0]}, ${first[1]} 起 · ${coordinates.length} 点`
   }
+  if (feature.type === 'region') {
+    const ring = coordinates[0] ?? []
+    return `${Math.max(0, ring.length - 1)} 顶点 · ${featureArea(feature).toFixed(1)} 格²`
+  }
   const point = coordinates[0] ?? [0, 0]
   return `(${point[0]}, ${point[1]})`
+}
+
+async function handleRemove(feature) {
+  if (!feature) return
+  try {
+    await ElMessageBox.confirm(`确定删除要素「${feature.name}」吗？`, '删除要素', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  store.removeFeature(feature.id)
 }
 </script>
 
@@ -81,7 +133,7 @@ function featureSummary(feature) {
         <section v-if="selected" class="section">
           <div class="section__head">
             <h4>选中要素</h4>
-            <span class="tag tag--accent">{{ selected.type === 'river' ? '线要素' : '点要素' }}</span>
+            <span class="tag tag--accent">{{ featureElementLabel }}</span>
           </div>
 
           <dl class="kv">
@@ -122,6 +174,12 @@ function featureSummary(feature) {
               </dd>
             </div>
           </dl>
+
+          <div v-if="selected.type === 'region'" class="section__actions">
+            <el-button size="small" type="danger" plain @click="handleRemove(selected)">
+              删除该矢量区域
+            </el-button>
+          </div>
 
           <p class="section__note">修改后会标记为未保存，请在顶部工具栏保存地图。</p>
         </section>
@@ -184,11 +242,11 @@ function featureSummary(feature) {
               @click="store.selectFeature(feature.id)"
             >
               <span class="feature-item__icon">
-                <ToolIcon :name="feature.type === 'river' ? 'river' : 'city'" :size="15" />
+                <ToolIcon :name="featureIcon(feature)" :size="15" />
               </span>
               <span class="feature-item__text">
                 <strong>{{ feature.name }}</strong>
-                <em>{{ feature.type === 'river' ? '河流' : '城市' }} · {{ featureSummary(feature) }}</em>
+                <em>{{ featureTypeShort(feature) }} · {{ featureSummary(feature) }}</em>
               </span>
               <el-icon class="feature-item__arrow"><ArrowRight /></el-icon>
             </button>
@@ -196,6 +254,7 @@ function featureSummary(feature) {
         </section>
       </template>
 
+      <VectorTable v-else-if="activeTab === 'table'" />
       <LayerPanel v-else-if="activeTab === 'layers'" />
       <MapCheckPanel v-else-if="activeTab === 'check'" />
       <GenerationPanel v-else @regenerate="emit('regenerate')" />
@@ -224,14 +283,15 @@ function featureSummary(feature) {
 
 .inspector__tab {
   flex: 1;
-  padding: 6px 4px;
-  font-size: 12px;
+  padding: 6px 2px;
+  font-size: 11px;
   color: var(--wf-text-3);
   cursor: pointer;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .inspector__tab:hover {
@@ -338,6 +398,12 @@ function featureSummary(feature) {
   font-size: 10.5px;
   line-height: 1.6;
   color: var(--wf-text-4);
+}
+
+.section__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
 }
 
 .empty-tip {

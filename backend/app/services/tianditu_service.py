@@ -381,6 +381,15 @@ def _layers() -> list[dict[str, Any]]:
             "opacity": 1.0,
             "sort_order": 2,
         },
+        {
+            "id": "layer-custom",
+            "name": "自定义矢量",
+            "type": "custom",
+            "visible": True,
+            "locked": False,
+            "opacity": 1.0,
+            "sort_order": 3,
+        },
     ]
 
 

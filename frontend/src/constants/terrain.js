@@ -272,3 +272,85 @@ export function isTerrainVisible(visibility, code) {
   if (visibility?.[terrain.level1] === false) return false
   return true
 }
+
+// 每种地物的典型海拔与湿度，绘制时同步写入格子，保证画面与数据一致
+const LEVEL2_PROFILE = {
+  'water.ocean': [0.2, 0.95],
+  'water.inland': [0.3, 0.9],
+  'water.wetland': [0.32, 0.95],
+  'land.flat': [0.45, 0.5],
+  'land.hill': [0.6, 0.45],
+  'land.mountain': [0.82, 0.4],
+  'land.forest': [0.62, 0.76],
+  'land.desert': [0.45, 0.1],
+  'land.cold': [0.9, 0.35],
+  'land.wetland': [0.35, 0.9],
+  'urban.rural': [0.47, 0.5],
+  'urban.residential': [0.5, 0.45],
+  'urban.commercial': [0.5, 0.4],
+  'urban.industrial': [0.5, 0.35],
+  'urban.transport': [0.5, 0.4],
+  'urban.public': [0.5, 0.5],
+  'urban.green': [0.48, 0.6],
+}
+
+const CODE_PROFILE_OVERRIDES = {
+  water_ocean_deep: [0.12, 0.95],
+  water_ocean_mid: [0.18, 0.95],
+  water_ocean_shelf: [0.24, 0.92],
+  water_ocean_tidal: [0.29, 0.9],
+  land_flat_dry_farmland: [0.45, 0.45],
+  land_flat_paddy: [0.4, 0.72],
+  land_flat_steppe: [0.46, 0.38],
+  land_flat_meadow: [0.44, 0.62],
+  land_hill_low: [0.58, 0.5],
+  land_hill_high: [0.64, 0.46],
+  land_hill_shrub: [0.6, 0.34],
+  land_mountain_low: [0.74, 0.5],
+  land_mountain_mid: [0.82, 0.45],
+  land_mountain_high: [0.9, 0.35],
+  land_mountain_bare_rock: [0.96, 0.25],
+  land_cold_glacier: [0.95, 0.3],
+  land_cold_snow: [0.92, 0.35],
+  land_cold_tundra: [0.7, 0.4],
+}
+
+export function terrainProfileOf(code) {
+  const override = CODE_PROFILE_OVERRIDES[code]
+  if (override) return override
+  const level2 = TERRAIN_MAP[code]?.level2
+  return LEVEL2_PROFILE[level2] ?? [0.5, 0.5]
+}
+
+// 笔刷形态：河流、道路等线状地物使用长条笔刷，面状人工设施使用方形笔刷
+const LINE_TERRAINS = new Set([
+  'water_inland_river',
+  'urban_transport_road',
+  'urban_transport_rail',
+])
+
+const SQUARE_TERRAINS = new Set([
+  'urban_transport_airport_port',
+  'urban_transport_utility',
+  'urban_commercial_cbd',
+  'urban_industrial_heavy',
+])
+
+export const BRUSH_SHAPE_LABELS = {
+  round: '圆形',
+  square: '方形',
+  line: '长条',
+}
+
+export function brushShapeOf(code) {
+  if (LINE_TERRAINS.has(code)) return 'line'
+  if (SQUARE_TERRAINS.has(code)) return 'square'
+  return 'round'
+}
+
+export const TERRAIN_INDEX = TERRAINS.reduce((map, terrain, index) => {
+  map[terrain.value] = index
+  return map
+}, {})
+
+export const TERRAIN_BY_INDEX = TERRAINS.map((terrain) => terrain.value)

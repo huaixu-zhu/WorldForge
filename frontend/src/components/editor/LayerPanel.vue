@@ -13,10 +13,9 @@ const state = store.state
 const TYPE_LABEL = {
   water: '水域与线要素',
   annotation: '标注与标记',
-  custom: '自定义图层',
+  custom: '自定义矢量',
 }
 
-// 地物栅格与旧生态图层由地物树控制，这里只列要素图层
 const featureLayers = computed(() =>
   state.layers.filter((layer) => !['terrain', 'ecology'].includes(layer.type)),
 )
@@ -25,14 +24,29 @@ const visibleTerrainCount = computed(
   () => TERRAINS.filter((item) => isTerrainVisible(state.terrainVisibility, item.value)).length,
 )
 
-const expandedGroups = ref(new Set(['water', 'land', 'urban']))
-const expandedSubgroups = ref(new Set())
+const ALL_GROUP_IDS = TERRAIN_TREE.map((group) => group.id)
+const ALL_SUBGROUP_IDS = TERRAIN_TREE.flatMap((group) =>
+  group.children.map((child) => child.id),
+)
+
+const expandedGroups = ref(new Set(ALL_GROUP_IDS))
+const expandedSubgroups = ref(new Set(ALL_SUBGROUP_IDS))
 
 function toggleSection(setRef, id) {
   const next = new Set(setRef.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
   setRef.value = next
+}
+
+function expandAll() {
+  expandedGroups.value = new Set(ALL_GROUP_IDS)
+  expandedSubgroups.value = new Set(ALL_SUBGROUP_IDS)
+}
+
+function collapseAll() {
+  expandedGroups.value = new Set()
+  expandedSubgroups.value = new Set()
 }
 
 function groupVisibleCount(groupId) {
@@ -76,14 +90,18 @@ function toggleCode(code) {
         <span class="tag">{{ visibleTerrainCount }} / {{ TERRAINS.length }} 可见</span>
       </div>
 
-      <button
-        v-if="visibleTerrainCount < TERRAINS.length"
-        type="button"
-        class="link"
-        @click="store.resetTerrainVisibility()"
-      >
-        全部恢复显示
-      </button>
+      <div class="tree-actions">
+        <button type="button" class="link" @click="expandAll">展开全部</button>
+        <button type="button" class="link" @click="collapseAll">收起全部</button>
+        <button
+          v-if="visibleTerrainCount < TERRAINS.length"
+          type="button"
+          class="link"
+          @click="store.resetTerrainVisibility()"
+        >
+          全部恢复显示
+        </button>
+      </div>
 
       <div class="tree">
         <div v-for="level1 in TERRAIN_TREE" :key="level1.id" class="group">
@@ -225,8 +243,8 @@ function toggleCode(code) {
 
     <section class="section section--note">
       <p class="note">
-        地物显隐只影响绘制，不修改底层数据，并随项目一起保存。关闭一级或二级分组会同时隐藏
-        其下所有三级地物；单独关闭三级地物可精确控制图层效果。
+        地物显隐只影响绘制，不修改底层数据，并随项目一起保存。三级地物可逐项显示或隐藏；
+        关闭一级或二级分组会同时隐藏其下全部三级地物。
       </p>
     </section>
   </div>
@@ -262,13 +280,24 @@ function toggleCode(code) {
   border-radius: 4px;
 }
 
+.tree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 8px;
+}
+
 .link {
-  padding: 0 0 8px;
+  padding: 0;
   font-size: 10.5px;
   color: #b0a4ff;
   cursor: pointer;
   border: 0;
   background: transparent;
+}
+
+.link:hover {
+  color: #d6d0ff;
 }
 
 .tree {
@@ -306,6 +335,11 @@ function toggleCode(code) {
   border-radius: 4px;
   background: transparent;
   transition: transform 0.15s ease;
+}
+
+.chevron:hover {
+  color: var(--wf-text-2);
+  background: var(--wf-hover);
 }
 
 .chevron--open {
@@ -457,7 +491,7 @@ function toggleCode(code) {
 }
 
 .layer__dot.is-custom {
-  background: linear-gradient(140deg, #9c7ca8, #546c48);
+  background: linear-gradient(140deg, #e8c87a, #9c7ca8);
 }
 
 .layer__text {

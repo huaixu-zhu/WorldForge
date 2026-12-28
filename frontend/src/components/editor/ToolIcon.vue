@@ -55,6 +55,24 @@ const size = computed(() => `${props.size}px`)
       <path d="M13.6 20.4V5.4h4.8v15" />
       <path d="M7.4 13.2h.9M7.4 16.2h.9M15.4 8.4h1.1M15.4 11.6h1.1" />
     </template>
+    <template v-else-if="name === 'urban'">
+      <path d="M3.5 20.4h17" />
+      <path d="M5.6 20.4V10.6h4.2v9.8" />
+      <path d="M13.6 20.4V5.4h4.8v15" />
+      <path d="M7.4 13.2h.9M7.4 16.2h.9M15.4 8.4h1.1M15.4 11.6h1.1" />
+    </template>
+    <template v-else-if="name === 'land'">
+      <path d="M3 20.4h18" />
+      <path d="M4.4 20.4c1.6-4.2 3.4-6.3 5.4-6.3s3.8 2.1 5.4 6.3" />
+      <path d="M12.3 14.1V7.4" />
+      <path d="M9.4 8.2 12.3 4l2.9 4.2" />
+    </template>
+    <template v-else-if="name === 'vector'">
+      <path d="M4.6 6.4 12 3.4l7.4 3v9.4L12 20.6l-7.4-3.4z" />
+      <circle cx="4.6" cy="6.4" r="1.1" />
+      <circle cx="19.4" cy="6.4" r="1.1" />
+      <circle cx="12" cy="20.6" r="1.1" />
+    </template>
     <template v-else-if="name === 'river'">
       <path d="M4 5.6c3.6 0 4.2 3.2 8 3.2s4.4-3.2 8-3.2" />
       <path d="M20 18.4c-3.6 0-4.2-3.2-8-3.2s-4.4 3.2-8 3.2" />

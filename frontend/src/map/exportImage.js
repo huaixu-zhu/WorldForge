@@ -5,6 +5,7 @@ import { buildTerrainCanvas } from './terrainTexture'
 const LAYER_TERRAIN = 'layer-terrain'
 const LAYER_WATER = 'layer-water'
 const LAYER_ANNOTATION = 'layer-annotation'
+const LAYER_CUSTOM = 'layer-custom'
 
 function layerStyle(layers, id) {
   const layer = layers.find((item) => item.id === id)
@@ -38,6 +39,7 @@ export function exportMapPng(mapDocument, layers = []) {
   const terrain = layerStyle(layers, LAYER_TERRAIN)
   const water = layerStyle(layers, LAYER_WATER)
   const annotation = layerStyle(layers, LAYER_ANNOTATION)
+  const custom = layerStyle(layers, LAYER_CUSTOM)
 
   if (terrain.visible) {
     context.globalAlpha = terrain.opacity
@@ -64,6 +66,51 @@ export function exportMapPng(mapDocument, layers = []) {
         context.lineTo(coordinates[index][0] + 0.5, coordinates[index][1] + 0.5)
       }
       context.stroke()
+    })
+  }
+
+  if (custom.visible) {
+    context.globalAlpha = custom.opacity
+    features.forEach((feature) => {
+      if (feature.type !== 'region' || feature.layer_id !== LAYER_CUSTOM) return
+      const geometry = feature.geometry ?? {}
+      const properties = feature.properties ?? {}
+      const color = properties.color || '#e8c87a'
+      const solid = properties.fill === 'solid'
+
+      if (geometry.type === 'Polygon') {
+        const ring = geometry.coordinates?.[0] ?? []
+        if (ring.length < 3) return
+        context.beginPath()
+        context.moveTo(ring[0][0], ring[0][1])
+        for (let index = 1; index < ring.length; index += 1) {
+          context.lineTo(ring[index][0], ring[index][1])
+        }
+        context.closePath()
+        if (solid) {
+          context.globalAlpha = custom.opacity * 0.32
+          context.fillStyle = color
+          context.fill()
+          context.globalAlpha = custom.opacity
+        }
+        context.strokeStyle = color
+        context.lineWidth = lineWidth
+        context.stroke()
+        return
+      }
+
+      if (geometry.type === 'LineString') {
+        const coordinates = geometry.coordinates ?? []
+        if (coordinates.length < 2) return
+        context.beginPath()
+        context.moveTo(coordinates[0][0], coordinates[0][1])
+        for (let index = 1; index < coordinates.length; index += 1) {
+          context.lineTo(coordinates[index][0], coordinates[index][1])
+        }
+        context.strokeStyle = color
+        context.lineWidth = lineWidth
+        context.stroke()
+      }
     })
   }
 

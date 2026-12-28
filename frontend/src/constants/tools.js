@@ -1,64 +1,62 @@
 /**
- * 编辑器左侧绘制工具定义
- * brush 为 true 的工具使用当前笔刷与地形设置；addMarker 的工具在画布点击时放置要素
+ * 编辑器左侧工具定义。
+ * brush 为 true 的工具使用当前笔刷与地形设置；group 表示按一级地物分类快速切换；
+ * vector 工具用于创建用户自定义的矢量面要素。
  */
 export const EDITOR_TOOLS = [
   {
     key: 'select',
     label: '选择',
     shortcut: 'V',
-    hint: '选择地图要素，查看与修改属性',
+    hint: '点击画布上的矢量区域、河流或标记进行选中，右侧可编辑属性。',
   },
   {
     key: 'brush',
     label: '地物画笔',
     shortcut: 'B',
     brush: true,
-    hint: '按左侧所选三级地物逐格绘制',
+    hint: '按下方所选三级地物逐格绘制，直接修改地图栅格数据。',
   },
   {
     key: 'eraser',
     label: '橡皮擦',
     shortcut: 'E',
     brush: true,
-    hint: '将格子恢复为默认地物（平原耕地）',
+    hint: '擦除自己绘制过的格子，恢复为打开项目时的原始地物。',
   },
   {
     key: 'water',
     label: '水域',
     shortcut: 'W',
     brush: true,
-    terrain: 'water_ocean_shelf',
-    hint: '快速绘制近海与大陆架水域',
+    group: 'water',
+    terrain: 'water_inland_lake_fresh',
+    hint: '按水域一级分类快速绘制，具体地物在下方三级表中选择。',
   },
   {
-    key: 'forest',
-    label: '森林',
-    shortcut: 'F',
+    key: 'land',
+    label: '陆地',
+    shortcut: 'L',
     brush: true,
-    terrain: 'land_forest_mixed',
-    hint: '快速绘制混交林区域',
+    group: 'land',
+    terrain: 'land_flat_dry_farmland',
+    hint: '按陆地自然与半自然地表的分类绘制山、林、草原与荒漠。',
   },
   {
-    key: 'mountain',
-    label: '山脉',
-    shortcut: 'M',
+    key: 'urban',
+    label: '人工地表',
+    shortcut: 'U',
     brush: true,
-    terrain: 'land_mountain_mid',
-    hint: '快速绘制中山与高山',
+    group: 'urban',
+    terrain: 'urban_residential_mid',
+    hint: '绘制城镇、道路与人工设施等地物。',
   },
   {
-    key: 'city',
-    label: '城市',
-    shortcut: 'C',
-    addMarker: true,
-    hint: '在画布上点击放置城市标记',
-  },
-  {
-    key: 'river',
-    label: '河流',
-    shortcut: 'R',
-    hint: '绘制河流线要素（P1 规划中）',
+    key: 'vector',
+    label: '自定义矢量',
+    shortcut: 'N',
+    vector: true,
+    hint: '创建规则或不规则矢量区域，并像 SHP 一样编辑属性表。',
   },
 ]
 
@@ -66,6 +64,15 @@ export const TOOL_MAP = EDITOR_TOOLS.reduce((map, tool) => {
   map[tool.key] = tool
   return map
 }, {})
+
+export const VECTOR_MODES = [
+  { key: 'rect', label: '矩形', hint: '按住拖动绘制规则矩形区域' },
+  { key: 'circle', label: '圆形', hint: '按住拖动绘制圆形区域' },
+  { key: 'polygon', label: '多边形', hint: '逐点单击，回到起点或双击闭合' },
+  { key: 'freehand', label: '自由绘制', hint: '按住后随心拖动绘制区域边界' },
+]
+
+export const DEFAULT_VECTOR_COLOR = '#E8C87A'
 
 export const ZOOM_LEVELS = [25, 50, 75, 100, 150, 200, 300, 400]
 

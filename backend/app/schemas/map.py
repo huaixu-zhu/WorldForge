@@ -92,25 +92,49 @@ class LayerData(BaseModel):
     sort_order: int = 0
 
 
+def _validate_point(point: Any, label: str = "坐标") -> list[float]:
+    if not isinstance(point, list) or len(point) != 2:
+        raise ValueError(f"{label}必须为 [x, y] 两个数值")
+    if not all(isinstance(value, (int, float)) and math.isfinite(value) for value in point):
+        raise ValueError(f"{label}必须为有限数值")
+    return [float(point[0]), float(point[1])]
+
+
 class FeatureGeometry(BaseModel):
+    """要素几何：点、线、面（面为环列表，环首尾闭合，单位为目标地图格坐标）。"""
+
     model_config = ConfigDict(extra="ignore")
 
-    type: Literal["LineString", "Point"]
-    coordinates: list[list[float]]
+    type: Literal["Point", "LineString", "Polygon"]
+    coordinates: list[Any]
 
     @model_validator(mode="after")
     def validate_shape(self):
-        expected = 1 if self.type == "Point" else 2
-        if self.type == "Point" and len(self.coordinates) != 1:
-            raise ValueError("Point 要素必须包含且仅包含一个坐标")
-        if self.type == "LineString" and len(self.coordinates) < expected:
-            raise ValueError("LineString 要素至少需要两个坐标点")
+        if self.type == "Point":
+            if len(self.coordinates) != 1:
+                raise ValueError("Point 要素必须包含且仅包含一个坐标")
+            _validate_point(self.coordinates[0])
+            return self
 
-        for point in self.coordinates:
-            if len(point) != 2:
-                raise ValueError("坐标必须为 [x, y] 两个数值")
-            if not all(math.isfinite(value) for value in point):
-                raise ValueError("坐标必须为有限数值")
+        if self.type == "LineString":
+            if len(self.coordinates) < 2:
+                raise ValueError("LineString 要素至少需要两个坐标点")
+            for point in self.coordinates:
+                _validate_point(point)
+            return self
+
+        # Polygon：coordinates 为环列表，首环为外环，其余为内环（洞）
+        if not self.coordinates:
+            raise ValueError("Polygon 要素至少需要一个环")
+        for ring_index, ring in enumerate(self.coordinates):
+            if not isinstance(ring, list) or len(ring) < 4:
+                raise ValueError("Polygon 的每个环至少需要 4 个坐标（首尾闭合）")
+            for point in ring:
+                _validate_point(point, f"Polygon 第 {ring_index + 1} 个环的坐标")
+            first = ring[0]
+            last = ring[-1]
+            if float(first[0]) != float(last[0]) or float(first[1]) != float(last[1]):
+                raise ValueError("Polygon 的每个环必须首尾闭合")
         return self
 
 
@@ -178,11 +202,18 @@ class MapDocument(BaseModel):
         for feature in self.features:
             if feature.layer_id not in layer_id_set:
                 raise ValueError(f"要素 {feature.id} 引用了不存在的图层")
-            for point in feature.geometry.coordinates:
+            for point in _feature_points(feature.geometry):
                 x, y = point
                 if not (0 <= x < self.width and 0 <= y < self.height):
                     raise ValueError(f"要素 {feature.id} 的坐标超出地图边界")
         return self
+
+
+def _feature_points(geometry: FeatureGeometry) -> list[list[float]]:
+    """按点展开几何坐标，面要素展开为各环上的点。"""
+    if geometry.type == "Polygon":
+        return [point for ring in geometry.coordinates for point in ring]
+    return list(geometry.coordinates)
 
 
 class MapSaveRequest(BaseModel):
