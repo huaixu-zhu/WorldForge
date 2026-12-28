@@ -1,0 +1,94 @@
+"""天地图区域导入的离线测试：不访问真实瓦片服务。"""
+
+from PIL import Image, ImageDraw
+
+from app.schemas.tianditu import BoundingBox
+from app.services import tianditu_service
+
+
+def sample_image(size: int = 64) -> Image.Image:
+    image = Image.new("RGB", (size, size), (90, 140, 70))
+    draw = ImageDraw.Draw(image)
+
+    # 左侧海洋
+    draw.rectangle((0, 0, size // 4, size), fill=(20, 65, 135))
+    # 内部湖泊，四周被陆地包围
+    draw.rectangle((size // 2 - 6, size // 2 - 6, size // 2 + 6, size // 2 + 6), fill=(35, 105, 165))
+    # 右下沙漠
+    draw.rectangle((size // 2, size // 2 + 8, size, size), fill=(190, 155, 95))
+    # 右上雪地
+    draw.rectangle((size // 2, 0, size, size // 3), fill=(238, 242, 248))
+    return image
+
+
+def test_choose_zoom_respects_tile_limit():
+    bbox = BoundingBox(west=70, south=10, east=140, north=55)
+    zoom = tianditu_service.choose_zoom(bbox, max_tiles=64)
+    x0, y0, x1, y1 = tianditu_service._tile_range(bbox, zoom)
+    assert (x1 - x0 + 1) * (y1 - y0 + 1) <= 64
+    assert 3 <= zoom <= 18
+
+
+def test_classify_image_separates_ocean_lake_and_land():
+    cells = tianditu_service.classify_image(sample_image(), "img")
+    terrains = {cell["terrain"] for cell in cells}
+    assert "deep_ocean" in terrains or "shallow_ocean" in terrains
+    assert "lake" in terrains
+    assert "forest" in terrains
+    assert "desert" in terrains
+    assert len(cells) == 64 * 64
+    assert all(0 <= cell["elevation"] <= 1 for cell in cells)
+    assert all(0 <= cell["moisture"] <= 1 for cell in cells)
+
+
+def test_import_region_creates_project(client, monkeypatch):
+    async def fake_stitch(basemap, bbox, width, height):
+        return sample_image(width), 14
+
+    monkeypatch.setattr(tianditu_service, "TIANDITU_KEY", "test-key")
+    monkeypatch.setattr(tianditu_service, "_stitch_region", fake_stitch)
+
+    response = client.post(
+        "/api/v1/tianditu/import",
+        json={
+            "name": "天地图测试区域",
+            "width": 64,
+            "height": 64,
+            "basemap": "img",
+            "bbox": {"west": 120.0, "south": 30.0, "east": 120.05, "north": 30.05},
+        },
+    )
+    assert response.status_code == 201, response.text
+    project = response.json()["data"]
+    assert project["name"] == "天地图测试区域"
+    assert project["width"] == 64 and project["height"] == 64
+
+    imported = client.get(f"/api/v1/maps/{project['map_id']}").json()["data"]["map_data"]
+    assert imported["generation"]["mode"] == "imported"
+    assert imported["generation"]["source"]["provider"] == "tianditu"
+    assert imported["generation"]["source"]["basemap"] == "img"
+    assert len(imported["cells"]) == 64 * 64
+    assert imported["coordinate_system"]["cell_order"] == "row_major"
+
+
+def test_import_region_rejects_bad_bbox(client, monkeypatch):
+    monkeypatch.setattr(tianditu_service, "TIANDITU_KEY", "test-key")
+    response = client.post(
+        "/api/v1/tianditu/import",
+        json={
+            "width": 64,
+            "height": 64,
+            "basemap": "img",
+            "bbox": {"west": 121.0, "south": 30.0, "east": 120.0, "north": 31.0},
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_tianditu_status_hides_key(client, monkeypatch):
+    monkeypatch.setattr(tianditu_service, "TIANDITU_KEY", "")
+    body = client.get("/api/v1/tianditu/status").json()["data"]
+    assert body["configured"] is False
+    assert "test-key" not in str(body)
+    assert {item["value"] for item in body["basemaps"]} == {"img", "vec", "ter"}

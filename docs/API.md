@@ -479,6 +479,61 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
 
 导出的是数据库中最近一次保存的版本。若前端存在未保存编辑，应提示先保存，或明确标记导出的是已保存版本。
 
+### 3.5 天地图状态与瓦片代理
+
+`GET /api/v1/tianditu/status`
+
+返回是否已配置 Key 和可用底图，不返回 Key：
+
+```json
+{
+  "data": {
+    "configured": true,
+    "provider": "tianditu",
+    "basemaps": [
+      {"value": "img", "label": "卫星影像", "attribution": "© 天地图 卫星影像"},
+      {"value": "vec", "label": "矢量地图", "attribution": "© 天地图 矢量地图"},
+      {"value": "ter", "label": "地形晕渲", "attribution": "© 天地图 地形晕渲"}
+    ]
+  }
+}
+```
+
+`GET /api/v1/tianditu/tiles/{layer}/{z}/{x}/{y}`
+
+- `layer`：`img`、`vec`、`ter`。
+- 后端携带 `TIANDITU_KEY` 获取瓦片并返回图片，前端不会接触 Key。
+- 非法图层、缩放级别或瓦片坐标返回 400；上游失败返回 502。
+
+### 3.6 天地图区域导入
+
+`POST /api/v1/tianditu/import`
+
+请求：
+
+```json
+{
+  "name": "江南水乡",
+  "width": 256,
+  "height": 256,
+  "basemap": "img",
+  "bbox": {"west": 120.0, "south": 30.0, "east": 120.05, "north": 30.05}
+}
+```
+
+- `bbox`：WGS84 经纬度，必须满足 `west < east`、`south < north`。
+- `width` / `height`：64–512，总格数不超过 262,144。
+- `basemap`：`img` 卫星、`vec` 矢量、`ter` 地形晕渲。
+
+行为：
+
+- 后端在瓦片数量上限内选择最高可用缩放级别，拼接并降采样到目标尺寸。
+- 根据颜色和明暗近似分类为地形；这不是真实高程数据。
+- 创建新项目，`generation.mode = "imported"`，并在 `generation.source` 记录天地图来源、bbox、缩放级别、底图与署名。
+- 不保存原始瓦片，只保存转换后的 MapDocument。
+
+响应 `201 Created`：结构与项目摘要一致。
+
 ---
 
 ## 4. PNG 导出约定
@@ -533,6 +588,8 @@ V1.0 推荐由前端 PixiJS 导出地图内容，不强制增加后端 PNG 接�
 - `MapDocument`
 - `MapSaveRequest`
 - `ProjectImportRequest`
+- `TiandituImportRequest`
+- `MapSource`
 - `MapGenerateRequest`
 - `ApiError`
 
@@ -555,6 +612,8 @@ V1.0 推荐由前端 PixiJS 导出地图内容，不强制增加后端 PNG 接�
 | PUT `/maps/{id}` | 校验并更新 maps.map_data |
 | POST `/maps/{id}/generate` | 生成候选 MapDocument，不写数据库 |
 | GET `/maps/{id}/export/json` | 读取已保存 map_data 并下载 |
+| GET `/tianditu/tiles/{layer}/{z}/{x}/{y}` | 后端代理天地图瓦片 |
+| POST `/tianditu/import` | 拼接天地图区域并插入新项目、地图 |
 | GET `/health` | 返回服务状态 |
 
 ---
@@ -571,6 +630,7 @@ V1.0 推荐由前端 PixiJS 导出地图内容，不强制增加后端 PNG 接�
 - 保存后 GET 地图返回相同内容。
 - 删除项目后地图也不可访问。
 - JSON 导出后重新导入，尺寸、栅格、图层和要素保持一致，且不覆盖源项目。
+- 天地图区域导入生成 `mode=imported`，并记录来源 bbox、缩放级别与底图类型；非法 bbox 返回 422。
 - JSON 导出是完整合法 JSON。
 - 健康检查能够确认 API 服务运行状态。
 

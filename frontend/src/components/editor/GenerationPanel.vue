@@ -7,6 +7,12 @@ const emit = defineEmits(['regenerate'])
 
 const state = store.state
 
+const modeLabel = computed(() => {
+  if (state.mode === 'random') return '随机生成'
+  if (state.mode === 'imported') return '天地图导入'
+  return '空白底图'
+})
+
 const params = computed(() =>
   GENERATION_FIELDS.map((field) => {
     const raw = state.params?.[field.key]
@@ -30,7 +36,7 @@ const params = computed(() =>
       <dl class="kv">
         <div>
           <dt>生成方式</dt>
-          <dd>{{ state.mode === 'random' ? '随机生成' : '空白底图' }}</dd>
+          <dd>{{ modeLabel }}</dd>
         </div>
         <div>
           <dt>随机种子</dt>

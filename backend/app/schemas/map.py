@@ -57,13 +57,37 @@ class GenerationParameters(BaseModel):
     lake_count: Optional[int] = Field(default=None, ge=0, le=20)
 
 
+class MapSource(BaseModel):
+    """外部底图来源，用于记录天地图区域导入的出处。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    provider: str = "tianditu"
+    bbox: list[float] = Field(min_length=4, max_length=4)
+    zoom: int = Field(ge=0, le=18)
+    basemap: str = "img"
+    attribution: str = "© 天地图"
+    imported_at: Optional[str] = None
+
+    @field_validator("bbox")
+    @classmethod
+    def validate_bbox(cls, value: list[float]) -> list[float]:
+        if not all(math.isfinite(item) for item in value):
+            raise ValueError("bbox 必须为有限数值")
+        west, south, east, north = value
+        if west >= east or south >= north:
+            raise ValueError("bbox 必须满足 west < east 且 south < north")
+        return value
+
+
 class GenerationMetadata(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    mode: Literal["random", "blank"]
+    mode: Literal["random", "blank", "imported"]
     seed: Optional[int] = Field(default=None, ge=0, le=2_147_483_647)
     generator_version: Optional[str] = None
     parameters: GenerationParameters = Field(default_factory=GenerationParameters)
+    source: Optional[MapSource] = None
 
 
 class LayerData(BaseModel):

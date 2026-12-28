@@ -1,7 +1,7 @@
 # WorldForge
 
 WorldForge 是面向小说创作者、游戏开发者与桌面游戏创作者的虚拟世界地图生成与编辑平台。
-项目当前处于 **V1.0 + AI 地图助手 + 规则检查/导出** 阶段：编辑器、项目管理、地图持久化、JSON 导入、AI Function Calling 与多格式导出已打通。
+项目当前处于 **V1.0 + AI 地图助手 + 规则检查/导出 + 天地图区域导入** 阶段：编辑器、项目管理、地图持久化、JSON 导入、天地图像素化导入、AI Function Calling 与多格式导出已打通。
 
 ![WorldForge 首页](docs/screenshots/home.jpg)
 ![地图编辑器](docs/screenshots/editor.jpg)
@@ -25,13 +25,14 @@ WorldForge 是面向小说创作者、游戏开发者与桌面游戏创作者的
 | 后端工程（FastAPI + SQLite） | 已完成 |
 | 项目 CRUD、复制、级联删除 | 已完成 |
 | 地图保存 / 加载 / 候选生成 / JSON 导入导出 | 已完成 |
+| 天地图矩形框选、瓦片代理与像素化导入 | 已完成 |
 | 紧凑栅格存储与 MapDocument 校验 | 已完成 |
 | 图层显隐 / 透明度 / 锁定与要素属性保存 | 已完成 |
 | AI 地图助手（DeepSeek Function Calling） | 已完成（需配置后端 Key） |
 | AI 操作记录与破坏性操作确认 | 已完成 |
 | 地图规则检查（河流 / 湖泊 / 山脉 / 要素属性） | 已完成，支持关闭规则 |
 | PNG / JSON / SVG / GeoJSON 导出 | 已完成 |
-| API 自动化测试（43 项 + 1 项真实 AI 调用） | 已完成 |
+| API 自动化测试（48 项 + 1 项真实 AI 调用） | 已完成 |
 | 地形 / 水域 / 植被笔刷编辑、撤销重做 | 未实现（下一阶段） |
 | 正式随机地图生成算法 | 未实现（当前为增强演示生成器） |
 
@@ -44,7 +45,9 @@ WorldForge 是面向小说创作者、游戏开发者与桌面游戏创作者的
 | UI 组件 | Element Plus |
 | 路由 | Vue Router |
 | 地图渲染 | PixiJS 8（WebGL） |
+| 区域选择 | Leaflet 1.9 |
 | 后端框架 | Python 3.12 + FastAPI |
+| 图像处理 | Pillow（天地图瓦片拼接与像素分类） |
 | ASGI 服务器 | Uvicorn |
 | 数据库 | SQLite（标准库 `sqlite3`，V1.0 暂不引入 ORM） |
 
@@ -157,6 +160,9 @@ POST   /api/v1/maps/{id}/export/svg   导出当前编辑状态 SVG
 POST   /api/v1/maps/{id}/export/geojson 导出当前编辑状态 GeoJSON
 GET    /api/v1/map-rules              规则目录（前端据此生成开关）
 GET    /api/v1/maps/{id}/export/json  导出最近一次保存的版本
+GET    /api/v1/tianditu/status        天地图配置状态
+GET    /api/v1/tianditu/tiles/{layer}/{z}/{x}/{y}  后端代理天地图瓦片
+POST   /api/v1/tianditu/import        框选区域像素化并创建项目
 ```
 
 - 创建项目时 `POST /projects` 会自动写入 `projects` 与 `maps` 两条记录，空白地图 `generation.mode = "blank"`。
@@ -224,6 +230,26 @@ GET    /api/v1/maps/{id}/export/json  导出最近一次保存的版本
 - 非法 JSON、字段缺失、栅格数量不符、图层引用错误或坐标越界都会返回明确错误，不会写入数据库。
 - 导入完成后自动进入编辑器；原项目与源地图不受影响。
 
+### 天地图区域导入
+
+- 项目页点击「天地图导入」，在 Leaflet 地图上拖拽矩形选择区域。
+- 可选卫星影像、矢量地图、地形晕渲，输出 128/256/512 像素。
+- 浏览器只请求后端 `/tianditu/tiles`，天地图 Key 保存在 `backend/.env`，不会进入前端代码。
+- 后端在瓦片数量上限内选择最高缩放级别，拼接后降采样并分类为地形。
+- 导入结果是 `generation.mode = "imported"`，`generation.source` 保存 bbox、缩放级别、底图类型与「© 天地图」署名。
+- 天地图不提供真实高程，`elevation` 与地形是对影像颜色的近似解释；导入后可继续用编辑器或 AI 修改。
+- 需要浏览器端 Key，并在天地图控制台把 `localhost` 与线上前端域名加入白名单。
+
+配置：
+
+```env
+TIANDITU_KEY=你的浏览器端Key
+TIANDITU_REFERER=https://worldforge-1.onrender.com
+TIANDITU_MAX_TILES=64
+```
+
+本机开发时若白名单只包含本地域名，把 `TIANDITU_REFERER` 改成 `http://localhost:5173`。
+
 ### 后端测试
 
 ```powershell
@@ -232,7 +258,7 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
-测试使用独立的临时 SQLite 数据库，覆盖项目 CRUD、复制、级联删除、地图保存/加载一致性、JSON 导出后再导入的完整还原、非法导入拒绝、紧凑存储体积、生成确定性、进程重启后恢复，以及规则检查、规则关闭、JSON/SVG/GeoJSON 导出与导出错误处理。
+测试使用独立的临时 SQLite 数据库，覆盖项目 CRUD、复制、级联删除、地图保存/加载一致性、JSON 导出后再导入的完整还原、非法导入拒绝、紧凑存储体积、生成确定性、进程重启后恢复，以及规则检查、规则关闭、JSON/SVG/GeoJSON 导出、天地图瓦片选择与像素分类。
 
 ## AI 地图助手（DeepSeek）
 
@@ -303,8 +329,8 @@ cd backend
 
 ## 测试与性能
 
-- 后端：`44 passed`（43 项自动化 + 1 项真实 DeepSeek 调用），覆盖 CRUD、JSON 导入还原、保存/加载一致性、异常参数、规则检查、四类导出与 AI 工具调用。
-- 浏览器：首页、项目管理、创建页、编辑器均正常渲染；保存、JSON 导入、AI 助手、规则开关、PNG/JSON/SVG/GeoJSON 导出均通过实际点击验证，控制台无错误。
+- 后端：`49 passed`（48 项自动化 + 1 项真实 DeepSeek 调用），覆盖 CRUD、JSON 导入还原、天地图区域导入、保存/加载一致性、异常参数、规则检查、四类导出与 AI 工具调用。
+- 浏览器：首页、项目管理、创建页、编辑器均正常渲染；保存、JSON 导入、天地图框选导入、AI 助手、规则开关、PNG/JSON/SVG/GeoJSON 导出均通过实际点击验证，控制台无错误。
 - 512×512（262,144 格）性能：后端读取约 1.6 秒，规则检查约 0.29 秒，SVG 导出约 0.21 秒；浏览器加载、缩放、拖动无明显卡顿。
 
 ## 部署（GitHub + Vercel + Render）
@@ -329,8 +355,10 @@ git push -u origin main
 
 | 变量 | 值 |
 |---|---|
-| `ALLOWED_ORIGINS` | Vercel 正式域名，例如 `https://worldforge.vercel.app`（多个用逗号分隔） |
+| `ALLOWED_ORIGINS` | 前端域名，例如 `https://worldforge-1.onrender.com`（多个用逗号分隔） |
 | `DEEPSEEK_API_KEY` | 你的 DeepSeek Key |
+| `TIANDITU_KEY` | 天地图浏览器端 Key |
+| `TIANDITU_REFERER` | 天地图域名白名单中的线上前端地址 |
 
 部署完成后访问：
 
@@ -368,6 +396,9 @@ https://<服务名>.onrender.com/api/v1/health
 | backend | `DEEPSEEK_API_KEY` | 空 | DeepSeek Key，仅后端使用 |
 | backend | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI 兼容接口地址 |
 | backend | `DEEPSEEK_MODEL` | `deepseek-chat` | 支持 Function Calling 的模型 |
+| backend | `TIANDITU_KEY` | 空 | 天地图浏览器端 Key，仅后端使用 |
+| backend | `TIANDITU_REFERER` | `https://worldforge-1.onrender.com` | 天地图域名白名单来源 |
+| backend | `TIANDITU_MAX_TILES` | `64` | 单次区域导入最多瓦片数 |
 | frontend | `VITE_API_BASE_URL` | `/api/v1` | 前端 API 基础路径；Vercel 填 Render 完整地址 |
 
 ## 页面路由

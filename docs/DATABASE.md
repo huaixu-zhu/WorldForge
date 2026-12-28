@@ -179,6 +179,14 @@ ON ai_operations(map_id, created_at);
       "forest_density": 0.35,
       "river_count": 4,
       "lake_count": 3
+    },
+    "source": {
+      "provider": "tianditu",
+      "bbox": [120.0, 30.0, 120.05, 30.05],
+      "zoom": 15,
+      "basemap": "img",
+      "attribution": "© 天地图 卫星影像",
+      "imported_at": "2026-12-28T02:00:00Z"
     }
   },
   "cells": [
@@ -312,7 +320,23 @@ ON ai_operations(map_id, created_at);
 }
 ```
 
-`mode` 首版固定为 `random` 或 `blank`。AI、手绘轮廓模式后续增加，不得提前伪装成已实现功能。
+`mode` 支持：
+- `random`：程序生成。
+- `blank`：空白底图。
+- `imported`：从外部底图导入，当前用于天地图区域。
+
+`source` 为可选对象，记录外部来源。天地图导入时保存 `provider`、经纬度 `bbox`、瓦片 `zoom`、底图类型 `basemap`、署名和导入时间；没有外部来源时可以省略。
+
+```json
+{
+  "provider": "tianditu",
+  "bbox": [120.0, 30.0, 120.05, 30.05],
+  "zoom": 15,
+  "basemap": "img",
+  "attribution": "© 天地图 卫星影像",
+  "imported_at": "2026-12-28T02:00:00Z"
+}
+```
 
 ### 5.5 Layer
 

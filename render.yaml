@@ -23,3 +23,9 @@ services:
         value: https://api.deepseek.com
       - key: DEEPSEEK_MODEL
         value: deepseek-chat
+      - key: TIANDITU_KEY
+        sync: false
+      - key: TIANDITU_REFERER
+        value: https://worldforge-1.onrender.com
+      - key: TIANDITU_MAX_TILES
+        value: "64"

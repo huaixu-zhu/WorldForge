@@ -22,6 +22,11 @@ const tabs = [
 
 const visibleLayerCount = computed(() => state.layers.filter((layer) => layer.visible).length)
 const cellCount = computed(() => formatNumber(state.width * state.height))
+const modeLabel = computed(() => {
+  if (state.mode === 'random') return '随机生成'
+  if (state.mode === 'imported') return '天地图导入'
+  return '空白底图'
+})
 
 const featureTypeLabel = computed(() =>
   selected.value?.type === 'river' ? '河流（线要素）' : '城市标记（点要素）',
@@ -151,7 +156,7 @@ function featureSummary(feature) {
             </div>
             <div>
               <dt>生成方式</dt>
-              <dd>{{ state.mode === 'random' ? '随机生成' : '空白底图' }}</dd>
+              <dd>{{ modeLabel }}</dd>
             </div>
             <div>
               <dt>随机种子</dt>

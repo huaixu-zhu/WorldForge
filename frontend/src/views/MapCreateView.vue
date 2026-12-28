@@ -49,7 +49,11 @@ onMounted(async () => {
 
     const payload = await fetchMap(project.map_id)
     const generation = payload.map_data.generation || {}
-    if (generation.mode) form.mode = generation.mode
+    if (generation.mode === 'blank') {
+      form.mode = 'blank'
+    } else if (generation.mode) {
+      form.mode = 'random'
+    }
     if (generation.seed !== null && generation.seed !== undefined) {
       form.seed = generation.seed
     }

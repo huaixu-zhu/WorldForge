@@ -1,0 +1,387 @@
+"""天地图区域导入：瓦片获取、拼接、像素化与地形分类。
+
+天地图提供的是影像/矢量/晕渲瓦片，不包含真实高程。这里的 elevation 和
+terrain 是根据像素颜色与明暗得到的近似分类，仅用于生成可编辑的像素地图。
+"""
+
+import asyncio
+import math
+import uuid
+from collections import OrderedDict, deque
+from datetime import datetime, timezone
+from io import BytesIO
+from typing import Any
+
+import httpx
+from PIL import Image, ImageFilter
+
+from app.core.config import (
+    TIANDITU_KEY,
+    TIANDITU_MAX_TILES,
+    TIANDITU_REFERER,
+    TIANDITU_TILE_SIZE,
+)
+from app.core.errors import AppError
+from app.schemas.map import MapDocument
+from app.schemas.tianditu import TiandituImportRequest
+
+LAYER_INFO = {
+    "img": {"name": "卫星影像", "attribution": "© 天地图 卫星影像"},
+    "vec": {"name": "矢量地图", "attribution": "© 天地图 矢量地图"},
+    "ter": {"name": "地形晕渲", "attribution": "© 天地图 地形晕渲"},
+}
+
+TILE_CACHE: OrderedDict[tuple[str, int, int, int], tuple[bytes, str]] = OrderedDict()
+TILE_CACHE_LIMIT = 256
+TILE_HOSTS = tuple(f"t{index}" for index in range(8))
+
+DEEP_OCEAN = "deep_ocean"
+SHALLOW_OCEAN = "shallow_ocean"
+LAKE = "lake"
+
+
+def _utc_now() -> str:
+    return (
+        datetime.now(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+def _require_key() -> str:
+    if not TIANDITU_KEY:
+        raise AppError(
+            503,
+            "TIANDITU_NOT_CONFIGURED",
+            "天地图服务尚未配置，请在后端设置 TIANDITU_KEY",
+        )
+    return TIANDITU_KEY
+
+
+def _tile_url(layer: str, z: int, x: int, y: int) -> str:
+    key = _require_key()
+    host = TILE_HOSTS[(x + y + z) % len(TILE_HOSTS)]
+    return (
+        f"https://{host}.tianditu.gov.cn/{layer}_w/wmts"
+        "?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0"
+        f"&LAYER={layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles"
+        f"&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk={key}"
+    )
+
+
+def _tile_headers() -> dict[str, str]:
+    """浏览器端 Key 需要白名单域名信息，后端代理时按浏览器请求头携带。"""
+    return {
+        "Referer": f"{TIANDITU_REFERER}/",
+        "Origin": TIANDITU_REFERER,
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0 Safari/537.36"
+        ),
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        "Sec-Fetch-Dest": "image",
+        "Sec-Fetch-Mode": "no-cors",
+        "Sec-Fetch-Site": "cross-site",
+    }
+
+
+async def _fetch_tile(
+    client: httpx.AsyncClient, layer: str, z: int, x: int, y: int
+) -> tuple[bytes, str]:
+    cache_key = (layer, z, x, y)
+    cached = TILE_CACHE.get(cache_key)
+    if cached is not None:
+        TILE_CACHE.move_to_end(cache_key)
+        return cached
+
+    response = await client.get(_tile_url(layer, z, x, y), headers=_tile_headers())
+    content_type = response.headers.get("content-type", "image/jpeg").split(";")[0]
+    if content_type == "image/jpg":
+        content_type = "image/jpeg"
+    if response.status_code != 200 or not content_type.startswith("image/"):
+        raise AppError(
+            502,
+            "TIANDITU_TILE_ERROR",
+            f"天地图瓦片获取失败（HTTP {response.status_code}）",
+        )
+
+    content = response.content
+    TILE_CACHE[cache_key] = (content, content_type)
+    if len(TILE_CACHE) > TILE_CACHE_LIMIT:
+        TILE_CACHE.popitem(last=False)
+    return content, content_type
+
+
+async def get_tile(layer: str, z: int, x: int, y: int) -> tuple[bytes, str]:
+    if layer not in LAYER_INFO:
+        raise AppError(400, "INVALID_BASEMAP", "不支持的天地图底图类型")
+    limit = 2**z
+    if z < 3 or z > 18 or not (0 <= x < limit and 0 <= y < limit):
+        raise AppError(400, "INVALID_TILE", "瓦片坐标不合法")
+
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+        return await _fetch_tile(client, layer, z, x, y)
+
+
+def _world_x(lon: float) -> float:
+    return (lon + 180.0) / 360.0
+
+
+def _world_y(lat: float) -> float:
+    latitude = max(min(lat, 85.05112878), -85.05112878)
+    radians = math.radians(latitude)
+    return (1.0 - math.log(math.tan(radians) + 1.0 / math.cos(radians)) / math.pi) / 2.0
+
+
+def _tile_range(bbox, z: int) -> tuple[int, int, int, int]:
+    total = 2**z
+    west, south, east, north = bbox.west, bbox.south, bbox.east, bbox.north
+    x0 = int(math.floor(_world_x(west) * total))
+    x1 = int(math.floor((_world_x(east) - 1e-12) * total))
+    y0 = int(math.floor(_world_y(north) * total))
+    y1 = int(math.floor((_world_y(south) - 1e-12) * total))
+    return (
+        max(0, min(total - 1, x0)),
+        max(0, min(total - 1, y0)),
+        max(0, min(total - 1, x1)),
+        max(0, min(total - 1, y1)),
+    )
+
+
+def choose_zoom(bbox, max_tiles: int = TIANDITU_MAX_TILES) -> int:
+    """在瓦片数量限制内选择最高可用缩放级别。"""
+    for z in range(18, 2, -1):
+        x0, y0, x1, y1 = _tile_range(bbox, z)
+        if (x1 - x0 + 1) * (y1 - y0 + 1) <= max_tiles:
+            return z
+    return 3
+
+
+def _crop_box(bbox, z: int, x0: int, y0: int) -> tuple[int, int, int, int]:
+    scale = TIANDITU_TILE_SIZE * (2**z)
+    left = _world_x(bbox.west) * scale - x0 * TIANDITU_TILE_SIZE
+    right = _world_x(bbox.east) * scale - x0 * TIANDITU_TILE_SIZE
+    top = _world_y(bbox.north) * scale - y0 * TIANDITU_TILE_SIZE
+    bottom = _world_y(bbox.south) * scale - y0 * TIANDITU_TILE_SIZE
+    return (round(left), round(top), round(right), round(bottom))
+
+
+async def _stitch_region(
+    basemap: str, bbox, width: int, height: int
+) -> tuple[Image.Image, int]:
+    z = choose_zoom(bbox)
+    x0, y0, x1, y1 = _tile_range(bbox, z)
+    canvas = Image.new(
+        "RGB", ((x1 - x0 + 1) * TIANDITU_TILE_SIZE, (y1 - y0 + 1) * TIANDITU_TILE_SIZE)
+    )
+    semaphore = asyncio.Semaphore(8)
+
+    async with httpx.AsyncClient(timeout=25, follow_redirects=True) as client:
+        async def load(tx: int, ty: int):
+            async with semaphore:
+                content, _ = await _fetch_tile(client, basemap, z, tx, ty)
+            tile = Image.open(BytesIO(content)).convert("RGB")
+            return tx, ty, tile
+
+        tasks = [
+            load(tx, ty)
+            for ty in range(y0, y1 + 1)
+            for tx in range(x0, x1 + 1)
+        ]
+        for tx, ty, tile in await asyncio.gather(*tasks):
+            canvas.paste(tile, ((tx - x0) * TIANDITU_TILE_SIZE, (ty - y0) * TIANDITU_TILE_SIZE))
+
+    box = _crop_box(bbox, z, x0, y0)
+    cropped = canvas.crop(box)
+    if cropped.width < 1 or cropped.height < 1:
+        raise AppError(400, "INVALID_REGION", "框选区域过小，请重新选择")
+    return cropped.resize((width, height), Image.Resampling.LANCZOS), z
+
+
+def _pixel_terrain(r: int, g: int, b: int, basemap: str) -> tuple[str, float, float]:
+    maximum = max(r, g, b)
+    minimum = min(r, g, b)
+    brightness = maximum / 255.0
+    saturation = (maximum - minimum) / maximum if maximum else 0.0
+
+    # 水体：蓝色明显高于红绿
+    if b > 55 and b > r * 1.12 and b > g * 1.03 and saturation > 0.10:
+        return (DEEP_OCEAN if brightness < 0.34 else SHALLOW_OCEAN), (
+            0.04 if brightness < 0.34 else 0.13
+        ), 1.0
+
+    if basemap == "ter":
+        elevation = min(0.96, 0.30 + brightness * 0.65)
+        if elevation > 0.86:
+            return "high_mountain", elevation, 0.20
+        if elevation > 0.70:
+            return "mountain", elevation, 0.28
+        if elevation > 0.56:
+            return "hill", elevation, 0.36
+        if saturation > 0.16 and g >= b:
+            return "forest", 0.40, 0.70
+        return "plain", 0.34, 0.45
+
+    green = g - max(r, b)
+    if green > 10 and brightness < 0.58:
+        return "forest", 0.40, 0.76
+    if green > 4 and saturation > 0.13:
+        return "grassland", 0.35, 0.58
+    if r > 115 and r > g * 1.03 and r > b * 1.12 and brightness > 0.42:
+        return "desert", 0.38, 0.16
+    if brightness > 0.82 and saturation < 0.14:
+        return "snow", 0.96, 0.15
+    if brightness > 0.64 and saturation < 0.16:
+        return "high_mountain", 0.90, 0.20
+    if brightness > 0.46 and saturation < 0.22:
+        return "mountain", 0.72, 0.28
+    if brightness < 0.22:
+        return "plain", 0.30, 0.48
+    if saturation < 0.24 and brightness < 0.48:
+        return "hill", 0.56, 0.34
+    return "plain", 0.36, 0.45
+
+
+def classify_image(image: Image.Image, basemap: str) -> list[dict[str, Any]]:
+    """把拼接后的底图转换为行优先的 cells。"""
+    image = image.convert("RGB").filter(ImageFilter.GaussianBlur(0.8))
+    width, height = image.size
+    pixels = list(image.getdata())
+    cells: list[dict[str, Any]] = []
+    water_mask: set[int] = set()
+
+    for index, (r, g, b) in enumerate(pixels):
+        terrain, elevation, moisture = _pixel_terrain(r, g, b, basemap)
+        cells.append(
+            {
+                "elevation": round(elevation, 4),
+                "moisture": round(moisture, 4),
+                "terrain": terrain,
+            }
+        )
+        if terrain in {DEEP_OCEAN, SHALLOW_OCEAN}:
+            water_mask.add(index)
+
+    # 只有与地图边界连通的水体算海洋；内部封闭水体改成湖泊。
+    ocean_water: set[int] = set()
+    queue = deque()
+    for index in water_mask:
+        x, y = index % width, index // width
+        if x in (0, width - 1) or y in (0, height - 1):
+            ocean_water.add(index)
+            queue.append(index)
+
+    while queue:
+        index = queue.popleft()
+        x, y = index % width, index // width
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < width and 0 <= ny < height:
+                neighbor = ny * width + nx
+                if neighbor in water_mask and neighbor not in ocean_water:
+                    ocean_water.add(neighbor)
+                    queue.append(neighbor)
+
+    for index in water_mask - ocean_water:
+        cells[index]["terrain"] = LAKE
+        cells[index]["elevation"] = 0.18
+        cells[index]["moisture"] = 1.0
+
+    return cells
+
+
+def _layers() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "layer-terrain",
+            "name": "地形",
+            "type": "terrain",
+            "visible": True,
+            "locked": False,
+            "opacity": 1.0,
+            "sort_order": 0,
+        },
+        {
+            "id": "layer-ecology",
+            "name": "生态",
+            "type": "ecology",
+            "visible": True,
+            "locked": False,
+            "opacity": 0.9,
+            "sort_order": 1,
+        },
+        {
+            "id": "layer-water",
+            "name": "水域",
+            "type": "water",
+            "visible": True,
+            "locked": False,
+            "opacity": 1.0,
+            "sort_order": 2,
+        },
+        {
+            "id": "layer-annotation",
+            "name": "标注",
+            "type": "annotation",
+            "visible": True,
+            "locked": False,
+            "opacity": 1.0,
+            "sort_order": 3,
+        },
+    ]
+
+
+async def build_document(payload: TiandituImportRequest) -> dict[str, Any]:
+    _require_key()
+    bbox = payload.bbox
+    image, zoom = await _stitch_region(payload.basemap, bbox, payload.width, payload.height)
+    cells = classify_image(image, payload.basemap)
+    name = payload.name or f"天地图区域 {bbox.west:.3f},{bbox.south:.3f}"
+
+    document = {
+        "schema_version": "1.0",
+        "map_id": str(uuid.uuid4()),
+        "name": name[:80],
+        "width": payload.width,
+        "height": payload.height,
+        "coordinate_system": {
+            "type": "grid",
+            "origin": "top_left",
+            "x_direction": "right",
+            "y_direction": "down",
+            "cell_order": "row_major",
+        },
+        "generation": {
+            "mode": "imported",
+            "seed": None,
+            "generator_version": "tianditu-1.0",
+            "parameters": {},
+            "source": {
+                "provider": "tianditu",
+                "bbox": [bbox.west, bbox.south, bbox.east, bbox.north],
+                "zoom": zoom,
+                "basemap": payload.basemap,
+                "attribution": LAYER_INFO[payload.basemap]["attribution"],
+                "imported_at": _utc_now(),
+            },
+        },
+        "cells": cells,
+        "layers": _layers(),
+        "features": [],
+        "style": {"name": "pixel", "version": "1.0"},
+    }
+    # 与保存接口共用同一套结构校验，避免生成非法文档。
+    MapDocument.model_validate(document)
+    return document
+
+
+def status() -> dict[str, Any]:
+    return {
+        "configured": bool(TIANDITU_KEY),
+        "provider": "tianditu",
+        "basemaps": [
+            {"value": key, "label": info["name"], "attribution": info["attribution"]}
+            for key, info in LAYER_INFO.items()
+        ],
+    }

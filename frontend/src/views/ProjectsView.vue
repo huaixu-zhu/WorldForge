@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppBrand from '@/components/common/AppBrand.vue'
 import ProjectCard from '@/components/projects/ProjectCard.vue'
 import ProjectFormDialog from '@/components/projects/ProjectFormDialog.vue'
+import TiandituImportDialog from '@/components/projects/TiandituImportDialog.vue'
 import { projectStore } from '@/stores/projectStore'
 import { formatNumber } from '@/utils/format'
 
@@ -19,6 +20,7 @@ const editingProject = ref(null)
 const submitting = ref(false)
 const importInput = ref(null)
 const importing = ref(false)
+const tiandituVisible = ref(false)
 
 const stats = computed(() => {
   const projects = projectStore.state.projects
@@ -143,6 +145,10 @@ function triggerImport() {
   }
 }
 
+function handleTiandituImported(project) {
+  router.push(`/editor/${project.id}`)
+}
+
 async function handleImportFile(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
@@ -228,6 +234,10 @@ onMounted(async () => {
         </div>
         <div class="page-nav__actions">
           <el-button @click="router.push('/')">返回首页</el-button>
+          <el-button @click="tiandituVisible = true">
+            <el-icon class="btn-icon"><MapLocation /></el-icon>
+            天地图导入
+          </el-button>
           <el-button :loading="importing" @click="triggerImport">
             <el-icon class="btn-icon"><Upload /></el-icon>
             导入 JSON
@@ -333,6 +343,8 @@ onMounted(async () => {
       accept=".json,application/json"
       @change="handleImportFile"
     />
+
+    <TiandituImportDialog v-model="tiandituVisible" @imported="handleTiandituImported" />
 
     <ProjectFormDialog
       v-model="dialogVisible"

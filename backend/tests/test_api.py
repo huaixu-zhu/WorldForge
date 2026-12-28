@@ -361,7 +361,9 @@ def test_import_exported_project_roundtrip(client: TestClient):
     assert_cells_equal(imported_document["cells"], document["cells"])
     assert imported_document["layers"] == document["layers"]
     assert imported_document["features"] == document["features"]
-    assert imported_document["generation"] == document["generation"]
+    expected_generation = dict(document["generation"])
+    expected_generation.setdefault("source", None)
+    assert imported_document["generation"] == expected_generation
     assert imported_document["coordinate_system"] == document["coordinate_system"]
 
 
