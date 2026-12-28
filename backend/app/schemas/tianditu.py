@@ -47,6 +47,8 @@ class TiandituImportRequest(BaseModel):
     bbox: BoundingBox
     # 浏览器直连天地图时上传的拼接图（data URL 或 base64），提供后后端不再访问上游
     image: Optional[str] = None
+    # 同范围的矢量底图（data URL 或 base64），仅用于提取准确的水系边界
+    mask_image: Optional[str] = None
     # 前端拼接使用的缩放级别，仅用于记录来源
     zoom: Optional[int] = Field(default=None, ge=3, le=18)
 

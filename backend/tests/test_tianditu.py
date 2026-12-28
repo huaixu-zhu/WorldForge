@@ -55,6 +55,84 @@ def test_classify_image_separates_ocean_lake_and_land():
     assert all(0 <= cell["moisture"] <= 1 for cell in cells)
 
 
+def test_classify_teal_water_not_vegetation():
+    """偏青的浅水、浑浊湖泊不能因为接近绿色被判成草地或森林。"""
+    size = 48
+    image = Image.new("RGB", (size, size), (96, 128, 64))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((12, 12, 34, 34), fill=(44, 100, 112))
+
+    cells = tianditu_service.classify_image(image, "img")
+    lake_count = sum(1 for cell in cells if cell["terrain"] == "water_inland_lake_fresh")
+    assert lake_count >= 400
+
+    # 水体范围外不应被误判为水域
+    for y in range(size):
+        for x in range(size):
+            if 10 <= x <= 36 and 10 <= y <= 36:
+                continue
+            assert not cells[y * size + x]["terrain"].startswith("water_")
+
+
+def test_classify_vegetation_only_image_has_no_water():
+    image = Image.new("RGB", (32, 32), (90, 140, 70))
+    cells = tianditu_service.classify_image(image, "img")
+    assert not any(cell["terrain"].startswith("water_") for cell in cells)
+
+
+def test_classify_thin_waterway_is_preserved():
+    """细窄河道不能被形态学清理或噪点过滤抹掉。"""
+    size = 40
+    image = Image.new("RGB", (size, size), (96, 128, 64))
+    draw = ImageDraw.Draw(image)
+    draw.line((5, 20, 34, 20), fill=(48, 104, 112), width=2)
+
+    cells = tianditu_service.classify_image(image, "img")
+    water_count = sum(1 for cell in cells if cell["terrain"].startswith("water_"))
+    assert water_count >= 50
+
+
+def test_classify_dark_farmland_is_not_water():
+    """深色农田容易在低分辨率影像中呈现青绿色，不能直接判成水体。"""
+    image = Image.new("RGB", (32, 32), (16, 48, 48))
+    cells = tianditu_service.classify_image(image, "img")
+    assert not any(cell["terrain"].startswith("water_") for cell in cells)
+
+
+def test_classify_uses_vector_water_hint():
+    """卫星图中难以分辨的深色湖面，可由同范围矢量底图提供准确水系边界。"""
+    size = 40
+    image = Image.new("RGB", (size, size), (24, 52, 44))
+    hint = Image.new("RGB", (size, size), (245, 243, 236))
+    ImageDraw.Draw(hint).rectangle((8, 8, 30, 30), fill=(176, 214, 230))
+
+    cells = tianditu_service.classify_image(image, "img", hint)
+    water_count = sum(1 for cell in cells if cell["terrain"].startswith("water_"))
+    assert water_count >= 400
+
+    for y in range(size):
+        for x in range(size):
+            if 6 <= x <= 32 and 6 <= y <= 32:
+                continue
+            assert not cells[y * size + x]["terrain"].startswith("water_")
+
+
+def test_classify_dark_water_and_vector_water():
+    image = Image.new("RGB", (24, 24), (96, 128, 64))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((3, 3, 9, 9), fill=(14, 44, 68))
+    cells = tianditu_service.classify_image(image, "img")
+    assert any(cell["terrain"] == "water_inland_lake_fresh" for cell in cells)
+
+    vector_image = Image.new("RGB", (24, 24), (245, 243, 236))
+    vector_draw = ImageDraw.Draw(vector_image)
+    vector_draw.rectangle((4, 4, 12, 12), fill=(176, 214, 230))
+    vector_cells = tianditu_service.classify_image(vector_image, "vec")
+    assert sum(
+        1 for cell in vector_cells if cell["terrain"] == "water_inland_lake_fresh"
+    ) >= 50
+
+
 def test_import_region_creates_project(client, monkeypatch):
     async def fake_stitch(basemap, bbox, width, height):
         return sample_image(width), 14

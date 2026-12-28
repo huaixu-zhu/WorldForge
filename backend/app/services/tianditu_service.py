@@ -15,7 +15,7 @@ from io import BytesIO
 from typing import Any
 
 import httpx
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageFilter
 
 from app.core.config import (
     TIANDITU_KEY,
@@ -38,10 +38,7 @@ TILE_CACHE_LIMIT = 256
 TILE_HOSTS = tuple(f"t{index}" for index in range(8))
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 
-DEEP_OCEAN = "water_ocean_deep"
-SHALLOW_OCEAN = "water_ocean_shelf"
 LAKE = "water_inland_lake_fresh"
-OCEAN_TERRAINS = {"water_ocean_deep", "water_ocean_mid", "water_ocean_shelf", "water_ocean_tidal"}
 
 
 def _utc_now() -> str:
@@ -243,22 +240,75 @@ async def _stitch_region(
     return cropped.resize((width, height), Image.Resampling.LANCZOS), z
 
 
-def _pixel_terrain(r: int, g: int, b: int, basemap: str) -> tuple[str, float, float]:
-    """按分类表把影像像素近似归入三级地物。"""
+def _rgb_stats(r: int, g: int, b: int) -> tuple[float, float]:
     maximum = max(r, g, b)
     minimum = min(r, g, b)
     brightness = maximum / 255.0
     saturation = (maximum - minimum) / maximum if maximum else 0.0
+    return brightness, saturation
 
-    # 1 水域：按蓝色亮度区分深海、中上层、大陆架与潮间带
-    if b > 55 and b > r * 1.12 and b > g * 1.03 and saturation > 0.1:
-        if brightness < 0.34:
-            return "water_ocean_deep", 0.12, 0.95
-        if brightness < 0.5:
-            return "water_ocean_mid", 0.18, 0.95
-        if brightness < 0.62:
-            return "water_ocean_shelf", 0.24, 0.92
-        return "water_ocean_tidal", 0.29, 0.9
+
+def _texture_map(image: Image.Image) -> list[int]:
+    """局部粗糙度：水域通常平滑，植被、城镇和裸地纹理更明显。"""
+    gray = image.convert("L")
+    local_mean = gray.filter(ImageFilter.BoxBlur(2))
+    difference = ImageChops.difference(gray, local_mean)
+    return list(difference.filter(ImageFilter.BoxBlur(1)).getdata())
+
+
+def _water_level(r: int, g: int, b: int, basemap: str, texture: int) -> int:
+    """
+    水域置信度：2 为明确水体，1 为可疑水体，0 为陆地。
+    可疑水体只有与明确水体相连时才保留，用于补齐浑浊浅水和岸边混合像素。
+    """
+    brightness, saturation = _rgb_stats(r, g, b)
+    blue_gap = b - r
+    teal_gap = b - g
+
+    if basemap == "vec":
+        # 矢量底图的水面是浅青色，道路与建筑是灰白色
+        if b >= 110 and blue_gap >= 12 and b >= g + 2 and 0.06 <= saturation <= 0.6:
+            return 2
+        return 0
+
+    if b < 20:
+        # 接近黑色的深水；森林暗部通常绿大于蓝
+        if blue_gap >= 4 and teal_gap >= -4:
+            return 2
+        return 0
+
+    # 明确的蓝色或青色水体：深海、湖泊、水库
+    if blue_gap >= 14 and teal_gap >= 6 and saturation >= 0.22:
+        return 2
+
+    # 青色或偏绿的浑浊水体：浅海、河口、富营养化湖泊
+    if (
+        18 <= blue_gap
+        and -14 <= teal_gap <= 8
+        and 0.24 <= brightness <= 0.68
+        and saturation >= 0.16
+        and texture <= 8
+    ):
+        return 2
+
+    # 可疑水体：浑浊度高、与陆地对比弱，需要依赖相邻水体确认
+    if (
+        10 <= blue_gap
+        and teal_gap >= -10
+        and saturation >= 0.15
+        and brightness <= 0.7
+        and texture <= 14
+    ):
+        return 1
+
+    return 0
+
+
+def _pixel_terrain(
+    r: int, g: int, b: int, basemap: str, texture: int = 0
+) -> tuple[str, float, float]:
+    """把非水域像素归入三级地物。水域在 classify_image 中统一处理。"""
+    brightness, saturation = _rgb_stats(r, g, b)
 
     if basemap == "ter":
         elevation = min(0.96, 0.3 + brightness * 0.65)
@@ -276,26 +326,43 @@ def _pixel_terrain(r: int, g: int, b: int, basemap: str) -> tuple[str, float, fl
             return "land_flat_steppe", elevation, 0.38
         return "land_flat_dry_farmland", elevation, 0.45
 
-    green = g - max(r, b)
-    if green > 12 and brightness < 0.46:
-        return "land_forest_conifer", 0.68, 0.7
-    if green > 10 and brightness < 0.55:
-        return "land_forest_broadleaf", 0.55, 0.8
-    if green > 6 and saturation > 0.13:
-        return "land_forest_mixed", 0.62, 0.76
-
-    if r > 150 and r > g * 1.06 and r > b * 1.18 and brightness > 0.5:
+    # 沙地偏红且明显比绿、蓝都高，需要先于植被规则判断
+    if r >= 150 and r > g + 15 and r > b + 22 and brightness > 0.5:
         return "land_desert_sandy", 0.4, 0.1
-    if brightness > 0.9 and saturation < 0.1:
+
+    green_index = g - (r + b) / 2
+    if green_index > 22 and g > b + 15:
+        # 深绿且偏暗的是森林，亮绿多为草地、水田或农田
+        if brightness <= 0.32:
+            return "land_forest_conifer", 0.68, 0.7
+        if brightness <= 0.46:
+            return "land_forest_broadleaf", 0.55, 0.8
+        if brightness <= 0.6:
+            return "land_forest_mixed", 0.62, 0.76
+        if brightness <= 0.72:
+            return "land_flat_meadow", 0.44, 0.62
+        return "land_flat_paddy", 0.4, 0.72
+
+    if green_index > 12 and g > b + 10:
+        if brightness > 0.62:
+            return "land_flat_meadow", 0.45, 0.6
+        return "land_flat_steppe", 0.46, 0.38
+
+    if r >= 150 and r > g + 8 and r > b + 22 and brightness > 0.5:
+        return "land_desert_sandy", 0.4, 0.1
+    if brightness > 0.92 and saturation < 0.07:
         return "land_cold_snow", 0.92, 0.35
-    if brightness > 0.84 and saturation < 0.12:
+    if brightness > 0.84 and saturation < 0.1:
         return "land_cold_glacier", 0.95, 0.3
-    if brightness > 0.66 and saturation < 0.14:
+    if brightness > 0.68 and saturation < 0.13:
         return "land_mountain_high", 0.9, 0.35
-    if brightness > 0.54 and saturation < 0.1:
+    if brightness > 0.56 and saturation < 0.09 and texture < 7:
         return "land_mountain_mid", 0.82, 0.45
-    if brightness > 0.44 and saturation < 0.12:
-        return "urban_residential_general", 0.5, 0.45
+    if brightness > 0.42 and saturation < 0.11:
+        # 灰色且纹理明显更可能是城镇建成区
+        if texture >= 7:
+            return "urban_residential_general", 0.5, 0.45
+        return "land_hill_shrub", 0.6, 0.34
     if brightness < 0.22:
         return "land_flat_dry_farmland", 0.45, 0.45
     if saturation < 0.2 and brightness < 0.42:
@@ -305,16 +372,203 @@ def _pixel_terrain(r: int, g: int, b: int, basemap: str) -> tuple[str, float, fl
     return "land_flat_dry_farmland", 0.45, 0.45
 
 
-def classify_image(image: Image.Image, basemap: str) -> list[dict[str, Any]]:
-    """把拼接后的底图转换为行优先的 cells。"""
+def _water_terrain(brightness: float) -> tuple[str, float, float]:
+    if brightness < 0.34:
+        return "water_ocean_deep", 0.12, 0.95
+    if brightness < 0.5:
+        return "water_ocean_mid", 0.18, 0.95
+    if brightness < 0.62:
+        return "water_ocean_shelf", 0.24, 0.92
+    return "water_ocean_tidal", 0.29, 0.9
+
+
+def _grow_water_mask(
+    mask: list[bool],
+    weak_mask: list[bool],
+    width: int,
+    height: int,
+    max_distance: int = 2,
+) -> list[bool]:
+    """
+    从明确水体出发，沿 8 邻域吞并相连的可疑水体。
+    限制最多扩展两格，既能补齐浑浊水与岸边混合像素，又不会把大片深色农田连成水面。
+    """
+    queue = deque((index, 0) for index, flag in enumerate(mask) if flag)
+    while queue:
+        index, distance = queue.popleft()
+        if distance >= max_distance:
+            continue
+        x, y = index % width, index // width
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dx == 0 and dy == 0:
+                    continue
+                nx, ny = x + dx, y + dy
+                if not (0 <= nx < width and 0 <= ny < height):
+                    continue
+                neighbor = ny * width + nx
+                if weak_mask[neighbor] and not mask[neighbor]:
+                    mask[neighbor] = True
+                    queue.append((neighbor, distance + 1))
+    return mask
+
+
+def _clean_water_mask(raw_mask: list[bool], width: int, height: int) -> list[bool]:
+    """闭运算修补岸边混合像素造成的水体缺口，不扩张整体水岸。"""
+    mask = Image.new("L", (width, height))
+    mask.putdata([255 if flag else 0 for flag in raw_mask])
+    mask = mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.MinFilter(3))
+    return [value >= 128 for value in mask.getdata()]
+
+
+def _refine_water_mask(mask: list[bool], width: int, height: int) -> list[bool]:
+    """去除孤立噪点，并填平被误判为陆地的水域内部小孔。"""
+    total = width * height
+    visited = [False] * total
+    min_component = 3
+
+    for start in range(total):
+        if not mask[start] or visited[start]:
+            continue
+        component: list[int] = []
+        stack = [start]
+        visited[start] = True
+        while stack:
+            index = stack.pop()
+            component.append(index)
+            x, y = index % width, index // width
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if not (0 <= nx < width and 0 <= ny < height):
+                    continue
+                neighbor = ny * width + nx
+                if mask[neighbor] and not visited[neighbor]:
+                    visited[neighbor] = True
+                    stack.append(neighbor)
+        if len(component) < min_component:
+            for index in component:
+                mask[index] = False
+
+    promote: list[int] = []
+    for index in range(total):
+        if mask[index]:
+            continue
+        x, y = index % width, index // width
+        water_neighbors = 0
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < width and 0 <= ny < height and mask[ny * width + nx]:
+                water_neighbors += 1
+        if water_neighbors >= 4:
+            promote.append(index)
+    for index in promote:
+        mask[index] = True
+
+    return mask
+
+
+def _ocean_mask(mask: list[bool], width: int, height: int) -> set[int]:
+    """
+    判断海洋连通水域：占据地图较大比例，或同时接触两条以上边界。
+    只擦到一条边界的水体更可能是内陆河流或湖泊，不再一律当作海洋。
+    """
+    total = width * height
+    visited = [False] * total
+    ocean: set[int] = set()
+
+    for start in range(total):
+        if not mask[start] or visited[start]:
+            continue
+        component: list[int] = []
+        borders: set[int] = set()
+        stack = [start]
+        visited[start] = True
+        while stack:
+            index = stack.pop()
+            component.append(index)
+            x, y = index % width, index // width
+            if x == 0:
+                borders.add(0)
+            if y == 0:
+                borders.add(1)
+            if x == width - 1:
+                borders.add(2)
+            if y == height - 1:
+                borders.add(3)
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                if not (0 <= nx < width and 0 <= ny < height):
+                    continue
+                neighbor = ny * width + nx
+                if mask[neighbor] and not visited[neighbor]:
+                    visited[neighbor] = True
+                    stack.append(neighbor)
+
+        if len(borders) >= 2 or len(component) >= total * 0.35:
+            ocean.update(component)
+
+    return ocean
+
+
+def classify_image(
+    image: Image.Image,
+    basemap: str,
+    water_hint: Image.Image | None = None,
+) -> list[dict[str, Any]]:
+    """
+    把拼接后的底图转换为行优先的 cells。
+    water_hint 为同范围的天地图矢量底图，用于提供准确的水系边界，
+    可显著减少卫星影像中深色农田、阴影被误判为水体的情况。
+    """
     image = image.convert("RGB").filter(ImageFilter.GaussianBlur(0.8))
     width, height = image.size
     pixels = list(image.getdata())
-    cells: list[dict[str, Any]] = []
-    water_mask: set[int] = set()
+    texture_values = _texture_map(image)
 
+    raw_levels = [
+        _water_level(r, g, b, basemap, texture_values[index])
+        for index, (r, g, b) in enumerate(pixels)
+    ]
+
+    hint_mask: list[bool] | None = None
+    if water_hint is not None:
+        hint = water_hint.convert("RGB")
+        if hint.size != (width, height):
+            hint = hint.resize((width, height), Image.Resampling.LANCZOS)
+        hint_mask = [
+            _water_level(r, g, b, "vec", 0) >= 2 for r, g, b in hint.getdata()
+        ]
+
+    if hint_mask is None:
+        strong_mask = [level >= 2 for level in raw_levels]
+        weak_mask = [level >= 1 for level in raw_levels]
+    else:
+        # 有矢量水系时以它为主；影像中只有较亮的明确水体才额外保留，
+        # 避免低分辨率下深色农田被当成水面。
+        strong_mask = []
+        weak_mask = []
+        for index in range(width * height):
+            brightness, _ = _rgb_stats(*pixels[index])
+            strong_mask.append(
+                hint_mask[index] or (raw_levels[index] >= 2 and brightness >= 0.35)
+            )
+            weak_mask.append(hint_mask[index] or raw_levels[index] >= 1)
+
+    grown_mask = _grow_water_mask(strong_mask, weak_mask, width, height)
+    water_mask = _refine_water_mask(
+        _clean_water_mask(grown_mask, width, height), width, height
+    )
+    ocean = _ocean_mask(water_mask, width, height)
+
+    cells: list[dict[str, Any]] = []
     for index, (r, g, b) in enumerate(pixels):
-        terrain, elevation, moisture = _pixel_terrain(r, g, b, basemap)
+        if water_mask[index]:
+            if index in ocean:
+                brightness, _ = _rgb_stats(r, g, b)
+                terrain, elevation, moisture = _water_terrain(brightness)
+            else:
+                terrain, elevation, moisture = LAKE, 0.18, 1.0
+        else:
+            terrain, elevation, moisture = _pixel_terrain(
+                r, g, b, basemap, texture_values[index]
+            )
         cells.append(
             {
                 "elevation": round(elevation, 4),
@@ -322,32 +576,6 @@ def classify_image(image: Image.Image, basemap: str) -> list[dict[str, Any]]:
                 "terrain": terrain,
             }
         )
-        if terrain in OCEAN_TERRAINS:
-            water_mask.add(index)
-
-    # 只有与地图边界连通的水体算海洋；内部封闭水体改成湖泊。
-    ocean_water: set[int] = set()
-    queue = deque()
-    for index in water_mask:
-        x, y = index % width, index // width
-        if x in (0, width - 1) or y in (0, height - 1):
-            ocean_water.add(index)
-            queue.append(index)
-
-    while queue:
-        index = queue.popleft()
-        x, y = index % width, index // width
-        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
-            if 0 <= nx < width and 0 <= ny < height:
-                neighbor = ny * width + nx
-                if neighbor in water_mask and neighbor not in ocean_water:
-                    ocean_water.add(neighbor)
-                    queue.append(neighbor)
-
-    for index in water_mask - ocean_water:
-        cells[index]["terrain"] = LAKE
-        cells[index]["elevation"] = 0.18
-        cells[index]["moisture"] = 1.0
 
     return cells
 
@@ -404,7 +632,20 @@ async def build_document(payload: TiandituImportRequest) -> dict[str, Any]:
     else:
         _require_key()
         image, zoom = await _stitch_region(payload.basemap, bbox, payload.width, payload.height)
-    cells = classify_image(image, payload.basemap)
+
+    water_hint = None
+    if payload.mask_image:
+        water_hint = load_uploaded_image(payload.mask_image)
+    elif not payload.image and payload.basemap != "vec":
+        # 本地开发走后端代理时，额外拉取同范围矢量底图提取水系边界
+        try:
+            water_hint, _ = await _stitch_region(
+                "vec", bbox, payload.width, payload.height
+            )
+        except Exception:
+            water_hint = None
+    cells = classify_image(image, payload.basemap, water_hint)
+    water_mask_used = water_hint is not None
     name = payload.name or f"天地图区域 {bbox.west:.3f},{bbox.south:.3f}"
 
     document = {
@@ -430,6 +671,7 @@ async def build_document(payload: TiandituImportRequest) -> dict[str, Any]:
                 "bbox": [bbox.west, bbox.south, bbox.east, bbox.north],
                 "zoom": zoom,
                 "basemap": payload.basemap,
+                "water_mask": "vec" if water_mask_used else "image",
                 "attribution": LAYER_INFO[payload.basemap]["attribution"],
                 "imported_at": _utc_now(),
             },

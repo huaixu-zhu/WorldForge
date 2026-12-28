@@ -262,6 +262,25 @@ async function submit() {
         },
       })
       payload.zoom = plan.zoom
+
+      // 卫星影像与晕渲图缺少可靠的水系边界，额外取同范围矢量底图辅助判定水体
+      if (basemap.value !== 'vec') {
+        progress.value = '正在获取水系边界'
+        try {
+          payload.mask_image = await composeRegionImage(plan, {
+            basemap: 'vec',
+            key: browserKey.value,
+            width: size.value,
+            height: size.value,
+            onProgress: (done, total) => {
+              progress.value = `正在获取水系边界 ${done} / ${total}`
+            },
+          })
+        } catch (error) {
+          // 水系底图失败不阻塞导入，后端会退回纯影像分类
+          console.warn('[WorldForge] 天地图水系边界获取失败，改用影像分类', error)
+        }
+      }
       progress.value = '正在转换为像素地形'
     }
 
