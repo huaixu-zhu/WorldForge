@@ -37,9 +37,18 @@ RULE_DEFINITIONS = [
 
 KNOWN_RULES = {rule["id"] for rule in RULE_DEFINITIONS}
 
-_LAKE_TERRAINS = {"lake"}
-_MOUNTAIN_TERRAINS = {"mountain", "high_mountain"}
-_OCEAN_TERRAINS = {"deep_ocean", "shallow_ocean"}
+_LAKE_TERRAINS = {
+    "water_inland_lake_fresh",
+    "water_inland_lake_saline",
+    "water_inland_reservoir",
+}
+_MOUNTAIN_TERRAINS = {"land_mountain_high", "land_mountain_bare_rock"}
+_OCEAN_TERRAINS = {
+    "water_ocean_deep",
+    "water_ocean_mid",
+    "water_ocean_shelf",
+    "water_ocean_tidal",
+}
 _RIVER_ELEVATION_WARNING = 0.01
 _RIVER_ELEVATION_ERROR = 0.1
 _MAX_ISSUES_PER_RULE = 40
@@ -322,7 +331,10 @@ def _check_mountain_region(document: dict[str, Any]) -> list[dict[str, Any]]:
             high_mountain = False
             for point in points:
                 cell = _cell_at(document, point[0], point[1])
-                if cell and cell.get("terrain") == "high_mountain":
+                if cell and cell.get("terrain") in {
+                    "land_mountain_high",
+                    "land_mountain_bare_rock",
+                }:
                     high_mountain = True
                     break
             if high_mountain:

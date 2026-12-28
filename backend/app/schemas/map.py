@@ -8,21 +8,11 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.terrain import TERRAIN_CODES, VISIBILITY_KEYS
 from app.schemas.project import MAX_TOTAL_CELLS
 
-TerrainType = Literal[
-    "deep_ocean",
-    "shallow_ocean",
-    "plain",
-    "hill",
-    "mountain",
-    "high_mountain",
-    "forest",
-    "grassland",
-    "desert",
-    "snow",
-    "lake",
-]
+# 三级地物代码即 terrain 枚举取值，来源见 app/core/terrain.py
+TerrainType = Literal[*TERRAIN_CODES]
 
 LayerType = Literal["terrain", "water", "ecology", "annotation", "custom"]
 FeatureType = Literal["river", "marker", "region"]
@@ -156,6 +146,16 @@ class MapDocument(BaseModel):
     layers: list[LayerData]
     features: list[MapFeature] = Field(default_factory=list)
     style: MapStyle = Field(default_factory=MapStyle)
+    # 三级地物显隐：键为一级、二级分组 ID 或三级代码；缺省表示全部可见
+    terrain_visibility: dict[str, bool] = Field(default_factory=dict)
+
+    @field_validator("terrain_visibility")
+    @classmethod
+    def validate_visibility(cls, value: dict[str, bool]) -> dict[str, bool]:
+        unknown = [key for key in value if key not in VISIBILITY_KEYS]
+        if unknown:
+            raise ValueError(f"未知的地物分类：{', '.join(sorted(unknown))}")
+        return value
 
     @model_validator(mode="after")
     def validate_document(self):

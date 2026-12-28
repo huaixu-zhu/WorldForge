@@ -1,6 +1,6 @@
 import { Application, CanvasSource, Container, Graphics, Sprite, Texture } from 'pixi.js'
 import { MapViewport } from './MapViewport'
-import { buildTerrainCanvases } from './terrainTexture'
+import { buildTerrainCanvas } from './terrainTexture'
 
 function createTexture(canvas) {
   return new Texture({
@@ -17,10 +17,12 @@ function createTexture(canvas) {
  * 通过回调把鼠标坐标与缩放比例交给 Vue 层。
  */
 export class MapRenderer {
-  constructor({ host, mapDocument, layers = [], onCursor, onZoom }) {
+  constructor({ host, mapDocument, layers = [], terrainVisibility, onCursor, onZoom }) {
     this.host = host
     this.document = mapDocument
     this.layers = layers
+    this.terrainVisibility =
+      terrainVisibility ?? mapDocument?.terrain_visibility ?? {}
     this.onCursor = onCursor
     this.onZoom = onZoom
 
@@ -28,7 +30,6 @@ export class MapRenderer {
     this.viewport = null
     this.world = null
     this.terrainSprite = null
-    this.forestSprite = null
     this.riverGraphics = null
     this.markerLayer = null
     this.gridGraphics = null
@@ -103,20 +104,32 @@ export class MapRenderer {
   }
 
   buildTerrain() {
-    const { baseCanvas, forestCanvas } = buildTerrainCanvases(this.document)
+    const canvas = buildTerrainCanvas(this.document, this.terrainVisibility)
     const { width, height } = this.document
 
-    this.baseTexture = createTexture(baseCanvas)
+    this.baseTexture = createTexture(canvas)
     this.terrainSprite = new Sprite(this.baseTexture)
     this.terrainSprite.width = width
     this.terrainSprite.height = height
-    this.world.addChild(this.terrainSprite)
+    this.world.addChildAt(this.terrainSprite, 0)
+  }
 
-    this.forestTexture = createTexture(forestCanvas)
-    this.forestSprite = new Sprite(this.forestTexture)
-    this.forestSprite.width = width
-    this.forestSprite.height = height
-    this.world.addChild(this.forestSprite)
+  /** 三级地物显隐变化时重建地物纹理（隐藏格为透明） */
+  setTerrainVisibility(visibility) {
+    if (!this.world) return
+    this.terrainVisibility = visibility ?? {}
+    if (this.terrainSprite) {
+      this.world.removeChild(this.terrainSprite)
+      this.terrainSprite.destroy()
+      this.terrainSprite = null
+    }
+    if (this.baseTexture) {
+      this.baseTexture.destroy(true)
+      this.baseTexture = null
+    }
+    this.buildTerrain()
+    this.applyLayers()
+    this.queueRender()
   }
 
   buildGrid() {
@@ -409,7 +422,6 @@ export class MapRenderer {
     if (!this.world) return
     const targets = {
       'layer-terrain': this.terrainSprite,
-      'layer-ecology': this.forestSprite,
       'layer-water': this.riverGraphics,
       'layer-annotation': this.markerLayer,
     }
@@ -450,12 +462,10 @@ export class MapRenderer {
 
     this.world = null
     this.terrainSprite = null
-    this.forestSprite = null
     this.riverGraphics = null
     this.markerLayer = null
     this.gridGraphics = null
     this.highlightGraphics = null
     this.baseTexture = null
-    this.forestTexture = null
   }
 }

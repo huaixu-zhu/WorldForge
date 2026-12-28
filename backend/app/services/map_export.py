@@ -7,24 +7,14 @@
 import html
 import json
 import re
-from typing import Any
+from typing import Any, Optional
 
-TERRAIN_COLORS = {
-    "deep_ocean": "#12283f",
-    "shallow_ocean": "#1f4f70",
-    "lake": "#2c7296",
-    "plain": "#6f8a5c",
-    "grassland": "#8fa95f",
-    "hill": "#7c7663",
-    "mountain": "#8d857a",
-    "high_mountain": "#cfd4de",
-    "desert": "#c2a76a",
-    "snow": "#e6ecf5",
-    "forest": "#35624a",
-}
+from app.core.terrain import TERRAIN_ITEMS, terrain_color
+
+# 颜色严格取自三级地物分类表
+TERRAIN_COLORS = {code: terrain_color(code) for code in TERRAIN_ITEMS}
 
 LAYER_TERRAIN = "layer-terrain"
-LAYER_ECOLOGY = "layer-ecology"
 LAYER_WATER = "layer-water"
 LAYER_ANNOTATION = "layer-annotation"
 
@@ -129,17 +119,22 @@ def _svg_escape(value: Any) -> str:
     return html.escape(str(value or ""), quote=True)
 
 
-def _terrain_color(
-    document: dict[str, Any],
-    cell: dict[str, Any],
-    ecology_visible: bool,
-    width: int,
-    index: int,
-) -> str:
-    terrain = cell.get("terrain") or "plain"
-    if terrain == "forest" and not ecology_visible:
-        terrain = "grassland"
-    return TERRAIN_COLORS.get(terrain, "#4b5568")
+def _terrain_hidden(visibility: dict[str, bool], terrain: str) -> bool:
+    """三级地物显隐：任一层级被关闭即视为隐藏。"""
+    item = TERRAIN_ITEMS.get(terrain)
+    if not item:
+        return False
+    for key in (terrain, item["level2"], item["level1"]):
+        if visibility.get(key) is False:
+            return True
+    return False
+
+
+def _terrain_color(visibility: dict[str, bool], cell: dict[str, Any]) -> Optional[str]:
+    terrain = cell.get("terrain") or "land_flat_dry_farmland"
+    if _terrain_hidden(visibility, terrain):
+        return None
+    return TERRAIN_COLORS.get(terrain, "#4B5568")
 
 
 def export_svg(document: dict[str, Any]) -> str:
@@ -147,9 +142,9 @@ def export_svg(document: dict[str, Any]) -> str:
     height = int(document.get("height") or 1)
     cells = document.get("cells") or []
     layers = _layers(document)
+    visibility = document.get("terrain_visibility") or {}
 
     terrain_visible, terrain_opacity = _layer_style(layers, LAYER_TERRAIN)
-    ecology_visible, ecology_opacity = _layer_style(layers, LAYER_ECOLOGY)
     water_visible, water_opacity = _layer_style(layers, LAYER_WATER)
     annotation_visible, annotation_opacity = _layer_style(layers, LAYER_ANNOTATION)
 
@@ -178,15 +173,13 @@ def export_svg(document: dict[str, Any]) -> str:
                 break
             run_start = 0
             first_cell = cells[row_start] if isinstance(cells[row_start], dict) else {}
-            current_color = _terrain_color(
-                document, first_cell, ecology_visible, width, row_start
-            )
+            current_color = _terrain_color(visibility, first_cell)
             for x in range(1, width + 1):
                 color = None
                 if x < width:
                     index = row_start + x
                     cell = cells[index] if index < len(cells) and isinstance(cells[index], dict) else {}
-                    color = _terrain_color(document, cell, ecology_visible, width, index)
+                    color = _terrain_color(visibility, cell)
                 if color != current_color:
                     if current_color:
                         parts.append(

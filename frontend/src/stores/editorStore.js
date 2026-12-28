@@ -1,5 +1,6 @@
 import { computed, markRaw, reactive } from 'vue'
 import { TOOL_MAP } from '@/constants/tools'
+import { DEFAULT_TERRAIN, TERRAIN_MAP, codesOfGroup } from '@/constants/terrain'
 import { projectStore } from './projectStore'
 import { fetchMap, saveMap } from '@/services/mapService'
 
@@ -25,9 +26,11 @@ const state = reactive({
 
   layers: [],
   features: [],
+  // 三级地物显隐：键为一级/二级分组 ID 或三级代码
+  terrainVisibility: {},
 
   toolKey: 'brush',
-  activeTerrain: 'plain',
+  activeTerrain: DEFAULT_TERRAIN,
   brushSize: 3,
   zoom: 100,
   gridVisible: true,
@@ -83,8 +86,9 @@ async function loadProject(projectId) {
     docError: '',
     layers: [],
     features: [],
+    terrainVisibility: {},
     toolKey: 'brush',
-    activeTerrain: 'plain',
+    activeTerrain: DEFAULT_TERRAIN,
     brushSize: 3,
     zoom: 100,
     gridVisible: true,
@@ -158,6 +162,7 @@ function applyDocument(document) {
   state.params = { ...(document.generation?.parameters || state.params) }
   state.layers = Array.isArray(document.layers) ? clone(document.layers) : state.layers
   state.features = Array.isArray(document.features) ? clone(document.features) : []
+  state.terrainVisibility = { ...(document.terrain_visibility || {}) }
   state.selectedFeatureId = null
   state.cursor = { x: null, y: null }
   state.zoom = 100
@@ -180,6 +185,7 @@ function applyAiDocument(document) {
   state.params = { ...(document.generation?.parameters || {}) }
   state.layers = Array.isArray(document.layers) ? clone(document.layers) : state.layers
   state.features = Array.isArray(document.features) ? clone(document.features) : []
+  state.terrainVisibility = { ...(document.terrain_visibility || {}) }
   state.selectedFeatureId = null
   state.dirty = true
   state.saveError = ''
@@ -259,6 +265,44 @@ function setActiveLayer(id) {
   state.activeLayerId = id
 }
 
+/**
+ * 设置地物显隐：
+ * - 一级/二级分组：同时设置该分组与全部下级三级代码
+ * - 三级代码：只设置自身
+ */
+function setTerrainVisibility(nodeId, visible) {
+  const next = { ...state.terrainVisibility }
+  const codes = codesOfGroup(nodeId)
+  next[nodeId] = visible
+  codes.forEach((code) => {
+    next[code] = visible
+  })
+  state.terrainVisibility = next
+  markDirty()
+}
+
+function toggleTerrainVisibility(nodeId) {
+  const currentlyVisible = state.terrainVisibility[nodeId] !== false
+  setTerrainVisibility(nodeId, !currentlyVisible)
+}
+
+/** 单独切换三级地物；重新勾选时同时打开其二级与一级分组 */
+function setTerrainCodeVisibility(code, visible) {
+  const terrain = TERRAIN_MAP[code]
+  const next = { ...state.terrainVisibility, [code]: visible }
+  if (visible && terrain) {
+    if (next[terrain.level2] === false) next[terrain.level2] = true
+    if (next[terrain.level1] === false) next[terrain.level1] = true
+  }
+  state.terrainVisibility = next
+  markDirty()
+}
+
+function resetTerrainVisibility() {
+  state.terrainVisibility = {}
+  markDirty()
+}
+
 function renameFeature(id, name) {
   const feature = state.features.find((item) => item.id === id)
   if (!feature) return false
@@ -312,6 +356,7 @@ function buildDocumentSnapshot() {
     },
     layers: clone(state.layers),
     features: clone(state.features),
+    terrain_visibility: { ...state.terrainVisibility },
   }
 }
 
@@ -336,6 +381,7 @@ async function save() {
       generation: snapshot.generation,
       layers: snapshot.layers,
       features: snapshot.features,
+      terrain_visibility: snapshot.terrain_visibility,
     })
     state.dirty = false
     state.lastSavedAt = result.updated_at
@@ -374,6 +420,10 @@ export const editorStore = {
   toggleLayerLock,
   setLayerOpacity,
   setActiveLayer,
+  setTerrainVisibility,
+  toggleTerrainVisibility,
+  setTerrainCodeVisibility,
+  resetTerrainVisibility,
   renameFeature,
   setFeatureProperty,
   undo,

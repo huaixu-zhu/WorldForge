@@ -353,27 +353,32 @@ API 示例均省略域名，使用 `/api/v1` 前缀。
       }
     },
     "cells": [
-      {"elevation": 0.12, "moisture": 0.60, "terrain": "deep_ocean"},
-      {"elevation": 0.20, "moisture": 0.58, "terrain": "shallow_ocean"},
-      {"elevation": 0.52, "moisture": 0.71, "terrain": "plain"},
-      {"elevation": 0.48, "moisture": 0.80, "terrain": "forest"},
-      {"elevation": 0.10, "moisture": 0.55, "terrain": "deep_ocean"},
-      {"elevation": 0.25, "moisture": 0.60, "terrain": "shallow_ocean"},
-      {"elevation": 0.63, "moisture": 0.50, "terrain": "hill"},
-      {"elevation": 0.78, "moisture": 0.42, "terrain": "mountain"},
-      {"elevation": 0.08, "moisture": 0.52, "terrain": "deep_ocean"},
-      {"elevation": 0.44, "moisture": 0.48, "terrain": "plain"},
-      {"elevation": 0.88, "moisture": 0.30, "terrain": "high_mountain"},
-      {"elevation": 0.35, "moisture": 0.22, "terrain": "desert"}
+      {"elevation": 0.12, "moisture": 0.60, "terrain": "water_ocean_deep"},
+      {"elevation": 0.20, "moisture": 0.58, "terrain": "water_ocean_shelf"},
+      {"elevation": 0.52, "moisture": 0.71, "terrain": "land_flat_dry_farmland"},
+      {"elevation": 0.48, "moisture": 0.80, "terrain": "land_forest_broadleaf"},
+      {"elevation": 0.10, "moisture": 0.55, "terrain": "water_ocean_deep"},
+      {"elevation": 0.25, "moisture": 0.60, "terrain": "water_ocean_shelf"},
+      {"elevation": 0.63, "moisture": 0.50, "terrain": "land_hill_low"},
+      {"elevation": 0.78, "moisture": 0.42, "terrain": "land_mountain_mid"},
+      {"elevation": 0.08, "moisture": 0.52, "terrain": "water_ocean_deep"},
+      {"elevation": 0.44, "moisture": 0.48, "terrain": "land_flat_dry_farmland"},
+      {"elevation": 0.90, "moisture": 0.30, "terrain": "land_mountain_high"},
+      {"elevation": 0.35, "moisture": 0.22, "terrain": "land_desert_sandy"}
     ],
     "layers": [],
     "features": [],
-    "style": {"name": "fantasy", "version": "1.0"}
+    "style": {"name": "fantasy", "version": "1.0"},
+    "terrain_visibility": {"land.forest": false}
   }
 }
 ```
 
 注意：此处以 4 × 3 地图展示完整 12 格数组。正式请求中数组数量必须等于 `width * height`，并应包含完整的坐标系统、默认图层等字段。
+
+`terrain` 必须是三级地物目录中的代码（一级 3 类 / 二级 17 类 / 三级 60 类），不再接受旧的 11 类地形枚举；完整目录见 `docs/DATABASE.md` 5.3 与 `backend/app/core/terrain.py`。
+
+`terrain_visibility` 可选，键为一级分组（`water` / `land` / `urban`）、二级分组（如 `land.forest`）或三级代码（如 `land_forest_conifer`），值为 `false` 时隐藏；未出现的键表示可见。
 
 响应：
 

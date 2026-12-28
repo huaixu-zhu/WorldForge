@@ -3,7 +3,7 @@
 API 层始终使用完整 MapDocument；写入数据库的 maps.map_data 使用本模块的
 紧凑格式，避免为每个栅格保存冗长的 JSON 对象：
 
-- terrain：每格 1 字节，地形枚举编码
+- terrain：每格 1 字节，三级地物编码
 - elevation / moisture：每格 2 字节（小端），按 1/10000 量化
 - 三个通道分别使用 zlib 压缩后再 base64
 
@@ -15,24 +15,14 @@ import json
 import zlib
 
 from app.core.errors import AppError
+from app.core.terrain import TERRAIN_CODES as TERRAIN_ENUM
 
-STORAGE_VERSION = "compact-1.0"
+STORAGE_VERSION = "compact-2.0"
 ENCODING = "zlib+base64"
 VALUE_SCALE = 10_000
 
-TERRAIN_CODES = {
-    "deep_ocean": 0,
-    "shallow_ocean": 1,
-    "plain": 2,
-    "hill": 3,
-    "mountain": 4,
-    "high_mountain": 5,
-    "forest": 6,
-    "grassland": 7,
-    "desert": 8,
-    "snow": 9,
-    "lake": 10,
-}
+# 三级地物按目录顺序编码为 0..59，编码表随目录固定
+TERRAIN_CODES = {code: index for index, code in enumerate(TERRAIN_ENUM)}
 TERRAIN_BY_CODE = {code: terrain for terrain, code in TERRAIN_CODES.items()}
 
 
@@ -106,6 +96,13 @@ def decode_map_document(raw: str) -> dict:
     # 兼容早期直接保存完整 MapDocument 的数据
     if "cells" in stored:
         return stored
+
+    if stored.get("storage_version") != STORAGE_VERSION:
+        raise AppError(
+            500,
+            "MAP_DATA_LEGACY",
+            "旧版地形数据不再兼容，请重新生成或重新导入该地图",
+        )
 
     raster = stored.get("raster") or {}
     if raster.get("encoding") != ENCODING:

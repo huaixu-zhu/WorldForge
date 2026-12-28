@@ -1,17 +1,35 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ToolIcon from './ToolIcon.vue'
 import { editorStore as store } from '@/stores/editorStore'
 import { EDITOR_TOOLS } from '@/constants/tools'
-import { DEFAULT_TERRAIN, TERRAINS, TERRAIN_MAP, terrainColor } from '@/constants/terrain'
+import {
+  DEFAULT_TERRAIN,
+  TERRAIN_MAP,
+  TERRAIN_TREE,
+  terrainColor,
+} from '@/constants/terrain'
 
 const state = store.state
 const tool = store.currentTool
 
+const activeGroup = ref('land')
+
 const showTerrainPalette = computed(() => Boolean(tool.value.brush) && tool.value.key !== 'eraser')
 const markerCount = computed(() => state.features.filter((feature) => feature.type === 'marker').length)
 const activeTerrain = computed(() => TERRAIN_MAP[state.activeTerrain] ?? TERRAIN_MAP[DEFAULT_TERRAIN])
+const currentGroup = computed(
+  () => TERRAIN_TREE.find((group) => group.id === activeGroup.value) ?? TERRAIN_TREE[0],
+)
+
+watch(
+  () => state.activeTerrain,
+  (value) => {
+    const level1 = TERRAIN_MAP[value]?.level1
+    if (level1) activeGroup.value = level1
+  },
+)
 
 const brushSize = computed({
   get: () => state.brushSize,
@@ -67,21 +85,39 @@ function handleTool(nextTool) {
       <template v-if="showTerrainPalette">
         <div class="panel-block">
           <div class="panel-block__head">
-            <span>地形类型</span>
+            <span>地物分级</span>
             <em>{{ activeTerrain.label }}</em>
           </div>
-          <div class="terrain-grid">
+
+          <div class="level1-tabs">
             <button
-              v-for="terrain in TERRAINS"
-              :key="terrain.value"
+              v-for="group in TERRAIN_TREE"
+              :key="group.id"
               type="button"
-              class="terrain-item"
-              :class="{ 'terrain-item--active': state.activeTerrain === terrain.value }"
-              @click="store.setTerrain(terrain.value)"
+              class="level1-tab"
+              :class="{ 'level1-tab--active': activeGroup === group.id }"
+              @click="activeGroup = group.id"
             >
-              <span class="terrain-item__swatch" :style="{ background: terrain.color }" />
-              <span>{{ terrain.label }}</span>
+              {{ group.label }}
             </button>
+          </div>
+
+          <div v-for="level2 in currentGroup.children" :key="level2.id" class="terrain-group">
+            <div class="terrain-group__label">{{ level2.label }}</div>
+            <div class="terrain-grid">
+              <button
+                v-for="item in level2.children"
+                :key="item.code"
+                type="button"
+                class="terrain-item"
+                :class="{ 'terrain-item--active': state.activeTerrain === item.code }"
+                :title="`${level2.label} · ${item.label}`"
+                @click="store.setTerrain(item.code)"
+              >
+                <span class="terrain-item__swatch" :style="{ background: item.color }" />
+                <span class="terrain-item__name">{{ item.label }}</span>
+              </button>
+            </div>
           </div>
         </div>
       </template>
@@ -99,7 +135,7 @@ function handleTool(nextTool) {
           <span class="brush-preview__text">
             {{
               tool.key === 'eraser'
-                ? '擦除后恢复为平原'
+                ? '擦除后恢复为旱作耕地'
                 : `笔刷 ${state.brushSize} × ${state.brushSize} 格 · ${activeTerrain.label}`
             }}
           </span>
@@ -303,18 +339,51 @@ function handleTool(nextTool) {
   color: #c3bbff;
 }
 
-.terrain-grid {
+.level1-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.level1-tab {
+  padding: 6px 2px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--wf-text-3);
+  cursor: pointer;
+  border: 1px solid var(--wf-border);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.level1-tab--active {
+  color: #d6d0ff;
+  border-color: rgba(109, 92, 255, 0.45);
+  background: var(--wf-accent-soft);
+}
+
+.terrain-group {
+  margin-bottom: 10px;
+}
+
+.terrain-group__label {
+  margin-bottom: 4px;
+  font-size: 10px;
+  color: var(--wf-text-4);
+}
+
+.terrain-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
 }
 
 .terrain-item {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
-  padding: 6px 2px 5px;
+  padding: 5px 5px;
   font-size: 10px;
   color: var(--wf-text-3);
   cursor: pointer;
@@ -330,10 +399,21 @@ function handleTool(nextTool) {
 }
 
 .terrain-item__swatch {
-  width: 100%;
+  flex: none;
+  width: 14px;
   height: 14px;
   border-radius: 3px;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.terrain-item__name {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 9.5px;
+  line-height: 1.35;
+  text-align: left;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .terrain-item--active {

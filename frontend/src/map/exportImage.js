@@ -1,9 +1,8 @@
 /** 当前编辑状态导出为 PNG：按完整地图范围绘制，不包含工具栏与鼠标悬停。 */
 
-import { buildTerrainCanvases } from './terrainTexture'
+import { buildTerrainCanvas } from './terrainTexture'
 
 const LAYER_TERRAIN = 'layer-terrain'
-const LAYER_ECOLOGY = 'layer-ecology'
 const LAYER_WATER = 'layer-water'
 const LAYER_ANNOTATION = 'layer-annotation'
 
@@ -21,7 +20,10 @@ export function exportMapPng(mapDocument, layers = []) {
   }
 
   const { width, height } = mapDocument
-  const { baseCanvas, forestCanvas } = buildTerrainCanvases(mapDocument)
+  const terrainCanvas = buildTerrainCanvas(
+    mapDocument,
+    mapDocument.terrain_visibility || {},
+  )
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
@@ -34,17 +36,12 @@ export function exportMapPng(mapDocument, layers = []) {
   context.fillRect(0, 0, width, height)
 
   const terrain = layerStyle(layers, LAYER_TERRAIN)
-  const ecology = layerStyle(layers, LAYER_ECOLOGY)
   const water = layerStyle(layers, LAYER_WATER)
   const annotation = layerStyle(layers, LAYER_ANNOTATION)
 
   if (terrain.visible) {
     context.globalAlpha = terrain.opacity
-    context.drawImage(baseCanvas, 0, 0)
-    if (ecology.visible) {
-      context.globalAlpha = ecology.opacity
-      context.drawImage(forestCanvas, 0, 0)
-    }
+    context.drawImage(terrainCanvas, 0, 0)
   }
 
   const features = mapDocument.features ?? []

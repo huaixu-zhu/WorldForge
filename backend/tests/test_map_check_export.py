@@ -1,4 +1,4 @@
-"""第八阶段测试：地图规则检查与 JSON/SVG/GeoJSON 导出。"""
+﻿"""第八阶段测试：地图规则检查与 JSON/SVG/GeoJSON 导出。"""
 
 import copy
 import json
@@ -104,8 +104,8 @@ def test_river_continuity_and_elevation(client: TestClient):
     )
 
     uphill = copy.deepcopy(document)
-    set_terrain(uphill, 1, 1, "plain", 0.2)
-    set_terrain(uphill, 2, 1, "mountain", 0.85)
+    set_terrain(uphill, 1, 1, "land_flat_dry_farmland", 0.2)
+    set_terrain(uphill, 2, 1, "land_mountain_mid", 0.85)
     uphill["features"] = [river_feature([[1, 1], [2, 1]])]
     uphill_result = run_check(client, project["map_id"], uphill)
     assert any(
@@ -132,9 +132,9 @@ def test_lake_boundary_and_mountain_region(client: TestClient):
     project = create_project(client)
     document = get_document(client, project)
 
-    set_terrain(document, 0, 0, "lake")
-    set_terrain(document, 1, 0, "lake")
-    set_terrain(document, 30, 30, "mountain")
+    set_terrain(document, 0, 0, "water_inland_lake_fresh")
+    set_terrain(document, 1, 0, "water_inland_lake_fresh")
+    set_terrain(document, 30, 30, "land_mountain_high")
     result = run_check(client, project["map_id"], document)
 
     rules = {rule["id"]: rule for rule in result["rules"]}

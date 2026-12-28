@@ -38,9 +38,10 @@ TILE_CACHE_LIMIT = 256
 TILE_HOSTS = tuple(f"t{index}" for index in range(8))
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 
-DEEP_OCEAN = "deep_ocean"
-SHALLOW_OCEAN = "shallow_ocean"
-LAKE = "lake"
+DEEP_OCEAN = "water_ocean_deep"
+SHALLOW_OCEAN = "water_ocean_shelf"
+LAKE = "water_inland_lake_fresh"
+OCEAN_TERRAINS = {"water_ocean_deep", "water_ocean_mid", "water_ocean_shelf", "water_ocean_tidal"}
 
 
 def _utc_now() -> str:
@@ -243,47 +244,65 @@ async def _stitch_region(
 
 
 def _pixel_terrain(r: int, g: int, b: int, basemap: str) -> tuple[str, float, float]:
+    """按分类表把影像像素近似归入三级地物。"""
     maximum = max(r, g, b)
     minimum = min(r, g, b)
     brightness = maximum / 255.0
     saturation = (maximum - minimum) / maximum if maximum else 0.0
 
-    # 水体：蓝色明显高于红绿
-    if b > 55 and b > r * 1.12 and b > g * 1.03 and saturation > 0.10:
-        return (DEEP_OCEAN if brightness < 0.34 else SHALLOW_OCEAN), (
-            0.04 if brightness < 0.34 else 0.13
-        ), 1.0
+    # 1 水域：按蓝色亮度区分深海、中上层、大陆架与潮间带
+    if b > 55 and b > r * 1.12 and b > g * 1.03 and saturation > 0.1:
+        if brightness < 0.34:
+            return "water_ocean_deep", 0.12, 0.95
+        if brightness < 0.5:
+            return "water_ocean_mid", 0.18, 0.95
+        if brightness < 0.62:
+            return "water_ocean_shelf", 0.24, 0.92
+        return "water_ocean_tidal", 0.29, 0.9
 
     if basemap == "ter":
-        elevation = min(0.96, 0.30 + brightness * 0.65)
+        elevation = min(0.96, 0.3 + brightness * 0.65)
+        if elevation > 0.9:
+            return "land_mountain_bare_rock", elevation, 0.25
         if elevation > 0.86:
-            return "high_mountain", elevation, 0.20
-        if elevation > 0.70:
-            return "mountain", elevation, 0.28
-        if elevation > 0.56:
-            return "hill", elevation, 0.36
+            return "land_mountain_high", elevation, 0.35
+        if elevation > 0.74:
+            return "land_mountain_mid", elevation, 0.45
+        if elevation > 0.6:
+            return "land_hill_high", elevation, 0.46
         if saturation > 0.16 and g >= b:
-            return "forest", 0.40, 0.70
-        return "plain", 0.34, 0.45
+            return "land_forest_mixed", elevation, 0.76
+        if saturation > 0.12:
+            return "land_flat_steppe", elevation, 0.38
+        return "land_flat_dry_farmland", elevation, 0.45
 
     green = g - max(r, b)
-    if green > 10 and brightness < 0.58:
-        return "forest", 0.40, 0.76
-    if green > 4 and saturation > 0.13:
-        return "grassland", 0.35, 0.58
-    if r > 115 and r > g * 1.03 and r > b * 1.12 and brightness > 0.42:
-        return "desert", 0.38, 0.16
-    if brightness > 0.82 and saturation < 0.14:
-        return "snow", 0.96, 0.15
-    if brightness > 0.64 and saturation < 0.16:
-        return "high_mountain", 0.90, 0.20
-    if brightness > 0.46 and saturation < 0.22:
-        return "mountain", 0.72, 0.28
+    if green > 12 and brightness < 0.46:
+        return "land_forest_conifer", 0.68, 0.7
+    if green > 10 and brightness < 0.55:
+        return "land_forest_broadleaf", 0.55, 0.8
+    if green > 6 and saturation > 0.13:
+        return "land_forest_mixed", 0.62, 0.76
+
+    if r > 150 and r > g * 1.06 and r > b * 1.18 and brightness > 0.5:
+        return "land_desert_sandy", 0.4, 0.1
+    if brightness > 0.9 and saturation < 0.1:
+        return "land_cold_snow", 0.92, 0.35
+    if brightness > 0.84 and saturation < 0.12:
+        return "land_cold_glacier", 0.95, 0.3
+    if brightness > 0.66 and saturation < 0.14:
+        return "land_mountain_high", 0.9, 0.35
+    if brightness > 0.54 and saturation < 0.1:
+        return "land_mountain_mid", 0.82, 0.45
+    if brightness > 0.44 and saturation < 0.12:
+        return "urban_residential_general", 0.5, 0.45
     if brightness < 0.22:
-        return "plain", 0.30, 0.48
-    if saturation < 0.24 and brightness < 0.48:
-        return "hill", 0.56, 0.34
-    return "plain", 0.36, 0.45
+        return "land_flat_dry_farmland", 0.45, 0.45
+    if saturation < 0.2 and brightness < 0.42:
+        return "land_hill_shrub", 0.6, 0.34
+    if saturation < 0.24 and brightness < 0.5:
+        return "land_desert_gravel", 0.45, 0.12
+    return "land_flat_dry_farmland", 0.45, 0.45
 
 
 def classify_image(image: Image.Image, basemap: str) -> list[dict[str, Any]]:
@@ -303,7 +322,7 @@ def classify_image(image: Image.Image, basemap: str) -> list[dict[str, Any]]:
                 "terrain": terrain,
             }
         )
-        if terrain in {DEEP_OCEAN, SHALLOW_OCEAN}:
+        if terrain in OCEAN_TERRAINS:
             water_mask.add(index)
 
     # 只有与地图边界连通的水体算海洋；内部封闭水体改成湖泊。
@@ -337,7 +356,7 @@ def _layers() -> list[dict[str, Any]]:
     return [
         {
             "id": "layer-terrain",
-            "name": "地形",
+            "name": "地物栅格",
             "type": "terrain",
             "visible": True,
             "locked": False,
@@ -345,22 +364,13 @@ def _layers() -> list[dict[str, Any]]:
             "sort_order": 0,
         },
         {
-            "id": "layer-ecology",
-            "name": "生态",
-            "type": "ecology",
-            "visible": True,
-            "locked": False,
-            "opacity": 0.9,
-            "sort_order": 1,
-        },
-        {
             "id": "layer-water",
-            "name": "水域",
+            "name": "水文",
             "type": "water",
             "visible": True,
             "locked": False,
             "opacity": 1.0,
-            "sort_order": 2,
+            "sort_order": 1,
         },
         {
             "id": "layer-annotation",
@@ -369,7 +379,7 @@ def _layers() -> list[dict[str, Any]]:
             "visible": True,
             "locked": False,
             "opacity": 1.0,
-            "sort_order": 3,
+            "sort_order": 2,
         },
     ]
 

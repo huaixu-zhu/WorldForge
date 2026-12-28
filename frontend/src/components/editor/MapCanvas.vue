@@ -30,6 +30,7 @@ async function createRenderer() {
     host: hostRef.value,
     mapDocument: documentAtStart,
     layers: state.layers,
+    terrainVisibility: state.terrainVisibility,
     onCursor: ({ inside, x, y }) => {
       editorStore.setCursor(inside ? x : null, inside ? y : null)
     },
@@ -105,6 +106,12 @@ watch(
 watch(
   () => state.gridVisible,
   (visible) => rendererRef.value?.setGridVisible(visible),
+)
+
+watch(
+  () => state.terrainVisibility,
+  (visibility) => rendererRef.value?.setTerrainVisibility(visibility),
+  { deep: true },
 )
 
 onMounted(() => {

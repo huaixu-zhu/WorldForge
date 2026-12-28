@@ -172,10 +172,13 @@ V1.0 地图尺寸约束：
 - 默认图层。
 - 河流和湖泊等基础要素（如果算法阶段已实现）。
 
-地形枚举首版固定为：
-`deep_ocean`、`shallow_ocean`、`plain`、`hill`、`mountain`、`high_mountain`、`forest`、`grassland`、`desert`、`snow`、`lake`。
+地形采用三级地物分类（一级 3 类、二级 17 类、三级 60 类），严格对应产品给定的分类表：
+水域（海洋/内陆地表/内陆湿地）、陆地自然与半自然地表（低地/丘陵/山地/森林/荒漠/冰雪/湿地）、
+人工地表（乡村/居住/商业/工业/交通/公共/绿地）。
 
-如采用“水域作为矢量要素”实现河流，则河流不作为栅格地形枚举；湖泊可先作为栅格地形 `lake`。同一格只能有一个主地形类型，后续装饰性覆盖层通过独立图层扩展。
+旧版 11 类地形（`deep_ocean`、`shallow_ocean`、`plain`、`hill`、`mountain`、`high_mountain`、
+`forest`、`grassland`、`desert`、`snow`、`lake`）已废弃且不再兼容。同一格只能有一个主地物类型，
+完整代码见 `backend/app/core/terrain.py`。
 
 #### 4.2.3 随机种子复现
 

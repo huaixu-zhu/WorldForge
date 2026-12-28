@@ -1,4 +1,4 @@
-"""天地图区域导入的离线测试：不访问真实瓦片服务。"""
+﻿"""天地图区域导入的离线测试：不访问真实瓦片服务。"""
 
 import base64
 from io import BytesIO
@@ -46,10 +46,10 @@ def test_plan_region_matches_tile_range():
 def test_classify_image_separates_ocean_lake_and_land():
     cells = tianditu_service.classify_image(sample_image(), "img")
     terrains = {cell["terrain"] for cell in cells}
-    assert "deep_ocean" in terrains or "shallow_ocean" in terrains
-    assert "lake" in terrains
-    assert "forest" in terrains
-    assert "desert" in terrains
+    assert any(code.startswith("water_ocean_") for code in terrains)
+    assert "water_inland_lake_fresh" in terrains
+    assert any(code.startswith("land_forest_") for code in terrains)
+    assert any(code.startswith("land_desert_") for code in terrains)
     assert len(cells) == 64 * 64
     assert all(0 <= cell["elevation"] <= 1 for cell in cells)
     assert all(0 <= cell["moisture"] <= 1 for cell in cells)
@@ -111,7 +111,7 @@ def test_import_region_accepts_browser_image(client, monkeypatch):
     assert imported["generation"]["mode"] == "imported"
     assert imported["generation"]["source"]["zoom"] == 15
     assert len(imported["cells"]) == 64 * 64
-    assert "lake" in {cell["terrain"] for cell in imported["cells"]}
+    assert "water_inland_lake_fresh" in {cell["terrain"] for cell in imported["cells"]}
 
 
 def test_import_region_rejects_bad_image(client, monkeypatch):

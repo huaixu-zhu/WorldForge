@@ -1,4 +1,4 @@
-"""AI 地图助手测试：工具执行、破坏性确认、操作记录与错误校验。"""
+﻿"""AI 地图助手测试：工具执行、破坏性确认、操作记录与错误校验。"""
 
 import json
 
@@ -89,7 +89,7 @@ def test_ai_chat_query_map(client: TestClient, monkeypatch):
 def test_ai_chat_modify_terrain_applies_tool(client: TestClient, monkeypatch):
     project = create_project(client)
     document = get_document(client, project["map_id"])
-    assert all(cell["terrain"] != "mountain" for cell in document["cells"])
+    assert all(cell["terrain"] != "land_mountain_mid" for cell in document["cells"])
 
     monkeypatch.setattr(
         ai_service,
@@ -99,7 +99,7 @@ def test_ai_chat_modify_terrain_applies_tool(client: TestClient, monkeypatch):
                 tool_call(
                     "call-modify",
                     "modify_terrain",
-                    {"region": "north", "terrain": "mountain", "operation": "replace"},
+                    {"region": "north", "terrain": "land_mountain_mid", "operation": "replace"},
                 ),
                 {"role": "assistant", "content": "已将北部区域改为山地。"},
             ]
@@ -113,11 +113,11 @@ def test_ai_chat_modify_terrain_applies_tool(client: TestClient, monkeypatch):
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert data["map_data"] is not None
-    assert sum(1 for cell in data["map_data"]["cells"] if cell["terrain"] == "mountain") > 0
+    assert sum(1 for cell in data["map_data"]["cells"] if cell["terrain"] == "land_mountain_mid") > 0
     assert data["operations"][0]["changed"] is True
 
     # AI 工具不直接写数据库，需要编辑器保存后才持久化
-    assert all(cell["terrain"] != "mountain" for cell in get_document(client, project["map_id"])["cells"])
+    assert all(cell["terrain"] != "land_mountain_mid" for cell in get_document(client, project["map_id"])["cells"])
 
 
 def test_ai_extend_mountains_westward_tool():
@@ -129,21 +129,21 @@ def test_ai_extend_mountains_westward_tool():
         width=128,
         height=128,
         seed=202601,
-        parameters={"mountain_density": 0.35, "north_terrain": "mountain"},
+        parameters={"mountain_density": 0.35, "north_terrain": "land_mountain_mid"},
     )
-    before = sum(1 for cell in document["cells"] if cell["terrain"] == "mountain")
+    before = sum(1 for cell in document["cells"] if cell["terrain"] == "land_mountain_mid")
     outcome = execute_tool(
         "modify_terrain",
         {
             "region": "west",
-            "terrain": "mountain",
+            "terrain": "land_mountain_mid",
             "operation": "extend",
-            "source_terrain": "mountain",
+            "source_terrain": "land_mountain_mid",
             "strength": 0.9,
         },
         document,
     )
-    after = sum(1 for cell in outcome.document["cells"] if cell["terrain"] == "mountain")
+    after = sum(1 for cell in outcome.document["cells"] if cell["terrain"] == "land_mountain_mid")
     assert outcome.changed is True
     assert after > before
 
@@ -224,7 +224,7 @@ def test_ai_rejects_confirming_non_destructive_action(client: TestClient):
         "/api/v1/ai/execute",
         json={
             "map_id": project["map_id"],
-            "actions": [{"name": "modify_terrain", "arguments": {"region": "north", "terrain": "forest"}}],
+            "actions": [{"name": "modify_terrain", "arguments": {"region": "north", "terrain": "land_forest_mixed"}}],
             "map_data": document,
         },
     )

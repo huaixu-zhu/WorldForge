@@ -190,23 +190,23 @@ ON ai_operations(map_id, created_at);
     }
   },
   "cells": [
-    {"elevation": 0.12, "moisture": 0.60, "terrain": "deep_ocean"},
-    {"elevation": 0.20, "moisture": 0.58, "terrain": "shallow_ocean"},
-    {"elevation": 0.52, "moisture": 0.71, "terrain": "plain"},
-    {"elevation": 0.48, "moisture": 0.80, "terrain": "forest"},
-    {"elevation": 0.10, "moisture": 0.55, "terrain": "deep_ocean"},
-    {"elevation": 0.25, "moisture": 0.60, "terrain": "shallow_ocean"},
-    {"elevation": 0.63, "moisture": 0.50, "terrain": "hill"},
-    {"elevation": 0.78, "moisture": 0.42, "terrain": "mountain"},
-    {"elevation": 0.08, "moisture": 0.52, "terrain": "deep_ocean"},
-    {"elevation": 0.44, "moisture": 0.48, "terrain": "plain"},
-    {"elevation": 0.88, "moisture": 0.30, "terrain": "high_mountain"},
-    {"elevation": 0.35, "moisture": 0.22, "terrain": "desert"}
+    {"elevation": 0.12, "moisture": 0.60, "terrain": "water_ocean_deep"},
+    {"elevation": 0.20, "moisture": 0.58, "terrain": "water_ocean_shelf"},
+    {"elevation": 0.52, "moisture": 0.71, "terrain": "land_flat_dry_farmland"},
+    {"elevation": 0.48, "moisture": 0.80, "terrain": "land_forest_broadleaf"},
+    {"elevation": 0.10, "moisture": 0.55, "terrain": "water_ocean_deep"},
+    {"elevation": 0.25, "moisture": 0.60, "terrain": "water_ocean_shelf"},
+    {"elevation": 0.63, "moisture": 0.50, "terrain": "land_hill_low"},
+    {"elevation": 0.78, "moisture": 0.42, "terrain": "land_mountain_mid"},
+    {"elevation": 0.08, "moisture": 0.52, "terrain": "water_ocean_deep"},
+    {"elevation": 0.44, "moisture": 0.48, "terrain": "land_flat_dry_farmland"},
+    {"elevation": 0.90, "moisture": 0.30, "terrain": "land_mountain_high"},
+    {"elevation": 0.35, "moisture": 0.22, "terrain": "land_desert_sandy"}
   ],
   "layers": [
     {
       "id": "layer-terrain",
-      "name": "地形",
+      "name": "地物栅格",
       "type": "terrain",
       "visible": true,
       "locked": false,
@@ -221,15 +221,6 @@ ON ai_operations(map_id, created_at);
       "locked": false,
       "opacity": 1.0,
       "sort_order": 1
-    },
-    {
-      "id": "layer-ecology",
-      "name": "生态",
-      "type": "ecology",
-      "visible": true,
-      "locked": false,
-      "opacity": 1.0,
-      "sort_order": 2
     },
     {
       "id": "layer-annotation",
@@ -266,6 +257,7 @@ ON ai_operations(map_id, created_at);
 | layers | array | 是 | 图层配置 |
 | features | array | 是 | 独立地图要素 |
 | style | object | 是 | 渲染风格配置 |
+| terrain_visibility | object | 否 | 三级地物显隐，键为一级/二级分组 ID 或三级代码，缺省表示全部可见 |
 
 ### 5.3 栅格 Cell
 
@@ -273,7 +265,7 @@ ON ai_operations(map_id, created_at);
 {
   "elevation": 0.52,
   "moisture": 0.71,
-  "terrain": "plain"
+  "terrain": "land_flat_dry_farmland"
 }
 ```
 
@@ -281,20 +273,16 @@ ON ai_operations(map_id, created_at);
 |---|---|---|---|
 | elevation | number | 0–1 | 归一化高度值 |
 | moisture | number | 0–1 | 归一化湿度值 |
-| terrain | string | 枚举 | 主地形类型 |
+| terrain | string | 三级地物枚举 | 严格对应产品给定的三级分类表 |
 
-地形枚举：
-- `deep_ocean`
-- `shallow_ocean`
-- `plain`
-- `hill`
-- `mountain`
-- `high_mountain`
-- `forest`
-- `grassland`
-- `desert`
-- `snow`
-- `lake`
+`terrain` 使用三级地物代码，一级 3 类、二级 17 类、三级 60 类，完整目录见
+`backend/app/core/terrain.py` 与 `frontend/src/constants/terrain.js`：
+
+- 1 水域：`water_ocean_*`（深海/中上层/大陆架/潮间带）、`water_inland_*`（淡水湖/咸水湖/河流/水库）、`water_wetland_*`（淡水沼泽/泥炭/盐沼）
+- 2 陆地自然与半自然地表：`land_flat_*`、`land_hill_*`、`land_mountain_*`、`land_forest_*`、`land_desert_*`、`land_cold_*`、`land_wetland_*`
+- 3 人工地表：`urban_rural_*`、`urban_residential_*`、`urban_commercial_*`、`urban_industrial_*`、`urban_transport_*`、`urban_public_*`、`urban_green_*`
+
+每个三级地物的显示颜色固定取自分类表给定的 RGB，不随项目变化。
 
 **栅格索引规则：**
 
@@ -344,13 +332,14 @@ ON ai_operations(map_id, created_at);
 |---|---|---|
 | id | string | 唯一图层 ID |
 | name | string | 图层名称 |
-| type | string | `terrain` / `water` / `ecology` / `annotation` / `custom` |
+| type | string | `terrain` / `water` / `annotation` / `custom`（`ecology` 仅为旧结构兼容保留，不再生成） |
 | visible | boolean | 是否显示 |
 | locked | boolean | 是否锁定编辑 |
 | opacity | number | 0–1 透明度 |
 | sort_order | integer | 显示顺序 |
 
-首版可预置四个图层。图层显隐和复杂排序可按 PRD 优先级逐步实现。
+默认预置三个图层：`layer-terrain`（地物栅格）、`layer-water`（水文与河流要素）、`layer-annotation`（标注与标记）。
+三级地物的显隐由 `terrain_visibility` 控制，不再使用单独的生态图层。
 
 ### 5.6 Feature
 
@@ -395,13 +384,14 @@ ON ai_operations(map_id, created_at);
 1. `schema_version` 必须是支持的版本。
 2. `width`、`height` 为合法整数，且 `len(cells) == width * height`。
 3. `elevation` 和 `moisture` 均为 0–1 的有限数值，不能为 NaN 或 Infinity。
-4. `terrain` 必须属于地形枚举。
+4. `terrain` 必须属于三级地物目录（60 个代码）。
 5. `layers` 中 ID 不重复，透明度在 0–1。
 6. 每个 feature 的 `layer_id` 必须引用存在的图层。
 7. feature 坐标必须位于地图边界内。
 8. `features` 中 ID 不重复。
-9. 地图尺寸和总格数不得超过 API 约定上限。
-10. 所有必需字段缺失时拒绝保存，不得静默补成错误数据。
+9. `terrain_visibility` 的键必须是已知的一级/二级分组 ID 或三级代码。
+10. 地图尺寸和总格数不得超过 API 约定上限。
+11. 所有必需字段缺失时拒绝保存，不得静默补成错误数据。
 
 ---
 
@@ -445,10 +435,11 @@ V1.0 将地图拆分为「基础参数 + 紧凑栅格 + 结构化矢量要素」
 
 编码规则：
 
-- `terrain`：每个格子 1 字节，使用固定的地形枚举编码。
+- `terrain`：每个格子 1 字节，按三级地物目录顺序编码（0–59），编码表随目录固定。
 - `elevation` / `moisture`：每个格子 2 字节无符号整数（小端），保存值 = `round(原始值 × 10000)`，读取时除以 10000，精度为 0.0001。
 - 三个通道分别使用 zlib 压缩后 base64 编码，避免 500×500 地图产生十几 MB 的逐格 JSON。
 - 读取时校验各通道解压后的字节数必须等于 `width * height`（数值通道为 `width * height * 2`），长度不符视为数据损坏。
+- 三级地物显隐 `terrain_visibility` 与 `layers`、`features` 一样以结构化 JSON 保存，不进入栅格通道。
 
 效果：512×512 地图的完整 `MapDocument` JSON 约 16 MB，紧凑存储通常低于 1 MB；同时保持栅格与矢量要素分离，河流、标记等要素仍以结构化数组保存，便于后续按要素修改。
 

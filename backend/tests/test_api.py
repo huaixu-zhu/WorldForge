@@ -1,4 +1,4 @@
-"""第六阶段 API 测试：项目 CRUD、地图保存/加载、校验与数据一致性。"""
+﻿"""第六阶段 API 测试：项目 CRUD、地图保存/加载、校验与数据一致性。"""
 
 import json
 import sqlite3
@@ -56,7 +56,7 @@ def test_create_project_creates_blank_map(client: TestClient):
     assert len(document["cells"]) == 64 * 96
     assert document["generation"]["mode"] == "blank"
     assert len(document["layers"]) >= 1
-    assert all(cell["terrain"] == "plain" for cell in document["cells"][:10])
+    assert all(cell["terrain"] == "land_flat_dry_farmland" for cell in document["cells"][:10])
 
 
 def test_create_project_validation(client: TestClient):
@@ -133,9 +133,9 @@ def test_copy_project_is_independent(client: TestClient):
     assert copied_document["name"] == copied["name"]
     assert copied_document["width"] == source_document["width"]
 
-    copied_document["cells"][0]["terrain"] = "mountain"
+    copied_document["cells"][0]["terrain"] = "land_mountain_mid"
     assert save_map(client, copied["map_id"], copied_document).status_code == 200
-    assert get_map(client, source["map_id"])["map_data"]["cells"][0]["terrain"] == "plain"
+    assert get_map(client, source["map_id"])["map_data"]["cells"][0]["terrain"] == "land_flat_dry_farmland"
 
 
 def test_generate_is_deterministic_and_not_persisted(client: TestClient):
@@ -165,7 +165,7 @@ def test_generate_blank_mode_and_save(client: TestClient):
     document = response.json()["data"]["map_data"]
     assert document["generation"]["mode"] == "blank"
     assert len(document["cells"]) == 96 * 96
-    assert all(cell["terrain"] == "plain" for cell in document["cells"])
+    assert all(cell["terrain"] == "land_flat_dry_farmland" for cell in document["cells"])
 
     assert save_map(client, project["map_id"], document).status_code == 200
     loaded = get_map(client, project["map_id"])["map_data"]
@@ -182,9 +182,14 @@ def test_save_load_roundtrip_and_compact_storage(client: TestClient):
     document = generated.json()["data"]["map_data"]
 
     document["name"] = "持久化测试"
-    document["cells"][0] = {"elevation": 0.9123, "moisture": 0.4567, "terrain": "mountain"}
+    document["cells"][0] = {
+        "elevation": 0.9123,
+        "moisture": 0.4567,
+        "terrain": "land_mountain_mid",
+    }
+    document["terrain_visibility"] = {"land.forest": False}
     for layer in document["layers"]:
-        if layer["id"] == "layer-ecology":
+        if layer["id"] == "layer-water":
             layer["visible"] = False
             layer["opacity"] = 0.55
     document["features"].append(
@@ -207,6 +212,7 @@ def test_save_load_roundtrip_and_compact_storage(client: TestClient):
     assert_cells_equal(saved_document["cells"], document["cells"])
     assert saved_document["layers"] == document["layers"]
     assert saved_document["features"] == document["features"]
+    assert saved_document["terrain_visibility"] == {"land.forest": False}
     assert saved_document["generation"]["seed"] == 202601
 
     with sqlite3.connect(DATABASE_PATH) as connection:
@@ -409,9 +415,9 @@ def test_import_does_not_modify_source_project(client: TestClient):
         "/api/v1/projects/import", json={"map_data": exported}
     ).json()["data"]
     imported_document = get_map(client, imported["map_id"])["map_data"]
-    imported_document["cells"][0]["terrain"] = "snow"
+    imported_document["cells"][0]["terrain"] = "land_cold_snow"
     assert save_map(client, imported["map_id"], imported_document).status_code == 200
 
     source_document = get_map(client, source["map_id"])["map_data"]
-    assert source_document["cells"][0]["terrain"] == "plain"
+    assert source_document["cells"][0]["terrain"] == "land_flat_dry_farmland"
     assert client.get(f"/api/v1/projects/{source['id']}").status_code == 200

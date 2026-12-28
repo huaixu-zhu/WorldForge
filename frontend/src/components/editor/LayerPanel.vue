@@ -1,30 +1,168 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { editorStore as store } from '@/stores/editorStore'
+import {
+  TERRAIN_TREE,
+  TERRAINS,
+  codesOfGroup,
+  isTerrainVisible,
+} from '@/constants/terrain'
 
 const state = store.state
 
 const TYPE_LABEL = {
-  terrain: '栅格地形',
   water: '水域与线要素',
-  ecology: '生态覆盖',
   annotation: '标注与标记',
+  custom: '自定义图层',
 }
 
-const visibleCount = computed(() => state.layers.filter((layer) => layer.visible).length)
+// 地物栅格与旧生态图层由地物树控制，这里只列要素图层
+const featureLayers = computed(() =>
+  state.layers.filter((layer) => !['terrain', 'ecology'].includes(layer.type)),
+)
+
+const visibleTerrainCount = computed(
+  () => TERRAINS.filter((item) => isTerrainVisible(state.terrainVisibility, item.value)).length,
+)
+
+const expandedGroups = ref(new Set(['water', 'land', 'urban']))
+const expandedSubgroups = ref(new Set())
+
+function toggleSection(setRef, id) {
+  const next = new Set(setRef.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  setRef.value = next
+}
+
+function groupVisibleCount(groupId) {
+  return codesOfGroup(groupId).filter((code) =>
+    isTerrainVisible(state.terrainVisibility, code),
+  ).length
+}
+
+function groupCodesCount(groupId) {
+  return codesOfGroup(groupId).length
+}
+
+function groupChecked(groupId) {
+  const total = groupCodesCount(groupId)
+  return total > 0 && groupVisibleCount(groupId) === total
+}
+
+function groupIndeterminate(groupId) {
+  const visible = groupVisibleCount(groupId)
+  return visible > 0 && visible < groupCodesCount(groupId)
+}
+
+function toggleGroup(groupId) {
+  store.setTerrainVisibility(groupId, !groupChecked(groupId))
+}
+
+function codeVisible(code) {
+  return isTerrainVisible(state.terrainVisibility, code)
+}
+
+function toggleCode(code) {
+  store.setTerrainCodeVisibility(code, !codeVisible(code))
+}
 </script>
 
 <template>
   <div class="layers">
     <section class="section">
       <div class="section__head">
-        <h4>图层</h4>
-        <span class="tag">{{ visibleCount }} / {{ state.layers.length }} 可见</span>
+        <h4>地物分级</h4>
+        <span class="tag">{{ visibleTerrainCount }} / {{ TERRAINS.length }} 可见</span>
+      </div>
+
+      <button
+        v-if="visibleTerrainCount < TERRAINS.length"
+        type="button"
+        class="link"
+        @click="store.resetTerrainVisibility()"
+      >
+        全部恢复显示
+      </button>
+
+      <div class="tree">
+        <div v-for="level1 in TERRAIN_TREE" :key="level1.id" class="group">
+          <div class="node node--level1">
+            <button
+              type="button"
+              class="chevron"
+              :class="{ 'chevron--open': expandedGroups.has(level1.id) }"
+              @click="toggleSection(expandedGroups, level1.id)"
+            >
+              <el-icon><ArrowRight /></el-icon>
+            </button>
+            <el-checkbox
+              :model-value="groupChecked(level1.id)"
+              :indeterminate="groupIndeterminate(level1.id)"
+              @change="toggleGroup(level1.id)"
+            >
+              <span class="node__label">{{ level1.label }}</span>
+            </el-checkbox>
+            <span class="count wf-mono">
+              {{ groupVisibleCount(level1.id) }}/{{ groupCodesCount(level1.id) }}
+            </span>
+          </div>
+
+          <div v-if="expandedGroups.has(level1.id)" class="children">
+            <div v-for="level2 in level1.children" :key="level2.id" class="subgroup">
+              <div class="node node--level2">
+                <button
+                  type="button"
+                  class="chevron"
+                  :class="{ 'chevron--open': expandedSubgroups.has(level2.id) }"
+                  @click="toggleSection(expandedSubgroups, level2.id)"
+                >
+                  <el-icon><ArrowRight /></el-icon>
+                </button>
+                <el-checkbox
+                  :model-value="groupChecked(level2.id)"
+                  :indeterminate="groupIndeterminate(level2.id)"
+                  @change="toggleGroup(level2.id)"
+                >
+                  <span class="node__label">{{ level2.label }}</span>
+                </el-checkbox>
+                <span class="count wf-mono">
+                  {{ groupVisibleCount(level2.id) }}/{{ groupCodesCount(level2.id) }}
+                </span>
+              </div>
+
+              <div v-if="expandedSubgroups.has(level2.id)" class="codes">
+                <button
+                  v-for="item in level2.children"
+                  :key="item.code"
+                  type="button"
+                  class="code"
+                  :class="{ 'code--off': !codeVisible(item.code) }"
+                  @click="toggleCode(item.code)"
+                >
+                  <span class="code__swatch" :style="{ background: item.color }" />
+                  <span class="code__label">{{ item.label }}</span>
+                  <el-icon class="code__state">
+                    <View v-if="codeVisible(item.code)" />
+                    <Hide v-else />
+                  </el-icon>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section__head">
+        <h4>要素图层</h4>
+        <span class="tag">{{ featureLayers.length }} 个</span>
       </div>
 
       <div class="layer-list">
         <div
-          v-for="layer in state.layers"
+          v-for="layer in featureLayers"
           :key="layer.id"
           class="layer"
           :class="{
@@ -87,8 +225,8 @@ const visibleCount = computed(() => state.layers.filter((layer) => layer.visible
 
     <section class="section section--note">
       <p class="note">
-        隐藏图层不会删除底层数据；图层配置随项目一起保存。点击图层可设为当前编辑层。
-        层排序与自定义图层将在后续版本开放。
+        地物显隐只影响绘制，不修改底层数据，并随项目一起保存。关闭一级或二级分组会同时隐藏
+        其下所有三级地物；单独关闭三级地物可精确控制图层效果。
       </p>
     </section>
   </div>
@@ -122,6 +260,144 @@ const visibleCount = computed(() => state.layers.filter((layer) => layer.visible
   color: var(--wf-text-4);
   border: 1px solid var(--wf-border);
   border-radius: 4px;
+}
+
+.link {
+  padding: 0 0 8px;
+  font-size: 10.5px;
+  color: #b0a4ff;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+
+.tree {
+  display: grid;
+  gap: 6px;
+}
+
+.group {
+  border: 1px solid var(--wf-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.node {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 5px 6px;
+}
+
+.node--level2 {
+  padding: 3px 6px 3px 16px;
+}
+
+.chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  color: var(--wf-text-4);
+  cursor: pointer;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  transition: transform 0.15s ease;
+}
+
+.chevron--open {
+  transform: rotate(90deg);
+}
+
+.node :deep(.el-checkbox) {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+}
+
+.node__label {
+  font-size: 11px;
+  color: var(--wf-text);
+  white-space: normal;
+}
+
+.node--level1 .node__label {
+  font-weight: 600;
+}
+
+.count {
+  flex: none;
+  font-size: 9px;
+  color: var(--wf-text-4);
+}
+
+.children {
+  display: grid;
+  gap: 2px;
+  padding: 0 6px 6px;
+}
+
+.subgroup {
+  border-top: 1px solid var(--wf-border-soft);
+}
+
+.codes {
+  display: grid;
+  gap: 2px;
+  padding: 2px 0 6px 24px;
+}
+
+.code {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 3px 5px;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  transition: all 0.15s ease;
+}
+
+.code:hover {
+  background: var(--wf-hover);
+}
+
+.code__swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.code__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 10.5px;
+  color: var(--wf-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code__state {
+  flex: none;
+  font-size: 11px;
+  color: var(--wf-text-4);
+}
+
+.code--off .code__label {
+  color: var(--wf-text-4);
+  text-decoration: line-through;
+}
+
+.code--off .code__swatch {
+  opacity: 0.25;
 }
 
 .layer-list {
@@ -172,20 +448,16 @@ const visibleCount = computed(() => state.layers.filter((layer) => layer.visible
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
 
-.layer__dot.is-terrain {
-  background: linear-gradient(140deg, #6f8a5c, #8d857a);
-}
-
 .layer__dot.is-water {
-  background: linear-gradient(140deg, #2c7296, #1f4f70);
-}
-
-.layer__dot.is-ecology {
-  background: linear-gradient(140deg, #35624a, #8fa95f);
+  background: linear-gradient(140deg, #408cc6, #1c4a80);
 }
 
 .layer__dot.is-annotation {
-  background: linear-gradient(140deg, #c2a76a, #6b7488);
+  background: linear-gradient(140deg, #e4d8a8, #808a9e);
+}
+
+.layer__dot.is-custom {
+  background: linear-gradient(140deg, #9c7ca8, #546c48);
 }
 
 .layer__text {

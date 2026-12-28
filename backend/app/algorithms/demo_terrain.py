@@ -14,20 +14,70 @@ from functools import lru_cache
 
 MAX_TOTAL_CELLS = 262_144
 
-DEEP_OCEAN = "deep_ocean"
-SHALLOW_OCEAN = "shallow_ocean"
-PLAIN = "plain"
-HILL = "hill"
-MOUNTAIN = "mountain"
-HIGH_MOUNTAIN = "high_mountain"
-FOREST = "forest"
-GRASSLAND = "grassland"
-DESERT = "desert"
-SNOW = "snow"
-LAKE = "lake"
+# 三级地物代码，取自 app/core/terrain.py 的分类表
+WATER_DEEP = "water_ocean_deep"
+WATER_MID = "water_ocean_mid"
+WATER_SHELF = "water_ocean_shelf"
+WATER_TIDAL = "water_ocean_tidal"
+LAKE_FRESH = "water_inland_lake_fresh"
+LAKE_SALINE = "water_inland_lake_saline"
+LAKE_RESERVOIR = "water_inland_reservoir"
 
-LAND_TERRAINS = {PLAIN, HILL, MOUNTAIN, HIGH_MOUNTAIN, FOREST, GRASSLAND, DESERT, SNOW}
-WATER_TERRAINS = {DEEP_OCEAN, SHALLOW_OCEAN, LAKE}
+FLAT_DRY_FARMLAND = "land_flat_dry_farmland"
+FLAT_PADDY = "land_flat_paddy"
+FLAT_STEPPE = "land_flat_steppe"
+FLAT_MEADOW = "land_flat_meadow"
+HILL_LOW = "land_hill_low"
+HILL_HIGH = "land_hill_high"
+HILL_SHRUB = "land_hill_shrub"
+MOUNTAIN_LOW = "land_mountain_low"
+MOUNTAIN_MID = "land_mountain_mid"
+MOUNTAIN_HIGH = "land_mountain_high"
+MOUNTAIN_BARE = "land_mountain_bare_rock"
+FOREST_BROADLEAF = "land_forest_broadleaf"
+FOREST_CONIFER = "land_forest_conifer"
+FOREST_MIXED = "land_forest_mixed"
+FOREST_OPEN = "land_forest_open"
+DESERT_SANDY = "land_desert_sandy"
+DESERT_GRAVEL = "land_desert_gravel"
+DESERT_ROCKY = "land_desert_rocky"
+COLD_GLACIER = "land_cold_glacier"
+COLD_SNOW = "land_cold_snow"
+COLD_TUNDRA = "land_cold_tundra"
+WETLAND_FRESH_MARSH = "land_wetland_fresh_marsh"
+WETLAND_MANGROVE = "land_wetland_mangrove"
+URBAN_RURAL_MIXED = "urban_rural_mixed"
+URBAN_RESIDENTIAL_MID = "urban_residential_mid"
+DEFAULT_TERRAIN = FLAT_DRY_FARMLAND
+
+LAND_TERRAINS = {
+    FLAT_DRY_FARMLAND,
+    FLAT_PADDY,
+    FLAT_STEPPE,
+    FLAT_MEADOW,
+    HILL_LOW,
+    HILL_HIGH,
+    HILL_SHRUB,
+    MOUNTAIN_LOW,
+    MOUNTAIN_MID,
+    MOUNTAIN_HIGH,
+    MOUNTAIN_BARE,
+    FOREST_BROADLEAF,
+    FOREST_CONIFER,
+    FOREST_MIXED,
+    FOREST_OPEN,
+    DESERT_SANDY,
+    DESERT_GRAVEL,
+    DESERT_ROCKY,
+    COLD_GLACIER,
+    COLD_SNOW,
+    COLD_TUNDRA,
+    WETLAND_FRESH_MARSH,
+    WETLAND_MANGROVE,
+    URBAN_RURAL_MIXED,
+    URBAN_RESIDENTIAL_MID,
+}
+WATER_TERRAINS = {WATER_DEEP, WATER_MID, WATER_SHELF, WATER_TIDAL, LAKE_FRESH, LAKE_SALINE}
 
 RIVER_NAMES = ("青河", "灰水河", "长歌河", "雾溪")
 
@@ -70,31 +120,61 @@ def _build_noise_sampler(seed, offset=0):
 
 
 def _classify_terrain(elevation, moisture, sea_level=0.30, mountain_level=0.74, forest_level=0.66):
+    """按分类表的三级地物划分：先水域，再冰雪，再山地，最后低地与植被。"""
     if elevation < sea_level:
-        return DEEP_OCEAN
-    if elevation < sea_level + 0.075:
-        return SHALLOW_OCEAN
-    if elevation > mountain_level + 0.12:
-        return HIGH_MOUNTAIN
+        depth = sea_level - elevation
+        if depth > 0.16:
+            return WATER_DEEP
+        if depth > 0.07:
+            return WATER_MID
+        return WATER_SHELF
+
+    if elevation > 0.9:
+        return COLD_GLACIER
+    if elevation > 0.86:
+        return COLD_SNOW
+
+    if elevation > mountain_level + 0.1:
+        return MOUNTAIN_BARE
     if elevation > mountain_level:
-        return MOUNTAIN
-    if elevation > mountain_level - 0.125:
-        return HILL
+        return MOUNTAIN_HIGH
+    if elevation > mountain_level - 0.055:
+        return MOUNTAIN_MID
+    if elevation > mountain_level - 0.105:
+        return MOUNTAIN_LOW
+
     if moisture > forest_level:
-        return FOREST
-    if moisture < 0.24:
-        return DESERT
-    if moisture > 0.52:
-        return GRASSLAND
-    return PLAIN
+        if elevation > mountain_level - 0.16:
+            return FOREST_CONIFER
+        if elevation > mountain_level - 0.24:
+            return FOREST_MIXED
+        return FOREST_BROADLEAF
+
+    if moisture < 0.22:
+        if elevation > 0.6:
+            return DESERT_ROCKY
+        if elevation > 0.47:
+            return DESERT_GRAVEL
+        return DESERT_SANDY
+
+    if elevation > mountain_level - 0.16:
+        return HILL_HIGH
+    if elevation > mountain_level - 0.24:
+        return HILL_SHRUB if moisture < 0.34 else HILL_LOW
+    if moisture > 0.72:
+        return FLAT_MEADOW
+    if moisture > 0.55:
+        return FLAT_PADDY
+    if moisture > 0.42:
+        return FLAT_DRY_FARMLAND
+    return FLAT_STEPPE
 
 
 def _build_default_layers():
     return [
-        {"id": "layer-terrain", "name": "地形", "type": "terrain", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 0},
+        {"id": "layer-terrain", "name": "地物栅格", "type": "terrain", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 0},
         {"id": "layer-water", "name": "水文", "type": "water", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 1},
-        {"id": "layer-ecology", "name": "生态", "type": "ecology", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 2},
-        {"id": "layer-annotation", "name": "标注", "type": "annotation", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 3},
+        {"id": "layer-annotation", "name": "标注", "type": "annotation", "visible": True, "locked": False, "opacity": 1.0, "sort_order": 2},
     ]
 
 
@@ -207,7 +287,7 @@ def _find_coastal_cell(terrains, width, height):
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 nx = x + dx
                 ny = y + dy
-                if 0 <= nx < width and 0 <= ny < height and terrains[ny][nx] == SHALLOW_OCEAN:
+                if 0 <= nx < width and 0 <= ny < height and terrains[ny][nx] == WATER_SHELF:
                     return [x, y]
     return None
 
@@ -221,15 +301,21 @@ DEFAULT_GENERATION = {
     "lake_count": 0,
 }
 
-# AI 可用的南北区域倾向：地形 -> (海拔增量, 湿度增量)
+# AI 可用的南北区域倾向：地物 -> (海拔增量, 湿度增量)
 REGIONAL_BIAS = {
-    MOUNTAIN: (0.24, -0.04),
-    HIGH_MOUNTAIN: (0.32, -0.03),
-    HILL: (0.12, 0.0),
-    FOREST: (-0.03, 0.26),
-    GRASSLAND: (-0.02, 0.12),
-    DESERT: (0.02, -0.28),
-    SNOW: (0.2, 0.02),
+    MOUNTAIN_LOW: (0.16, -0.02),
+    MOUNTAIN_MID: (0.24, -0.04),
+    MOUNTAIN_HIGH: (0.32, -0.03),
+    HILL_LOW: (0.12, 0.0),
+    HILL_HIGH: (0.18, -0.02),
+    FOREST_BROADLEAF: (-0.03, 0.26),
+    FOREST_MIXED: (0.0, 0.22),
+    FOREST_CONIFER: (0.06, 0.16),
+    FLAT_STEPPE: (-0.02, 0.12),
+    DESERT_SANDY: (0.02, -0.28),
+    DESERT_GRAVEL: (0.06, -0.26),
+    COLD_SNOW: (0.2, 0.02),
+    URBAN_RESIDENTIAL_MID: (0.0, 0.02),
 }
 
 
@@ -264,16 +350,90 @@ def _apply_lakes(cells, terrains, heights, width, height, lake_count, seed):
                     continue
                 if terrains[ny][nx] not in LAND_TERRAINS:
                     continue
-                terrains[ny][nx] = LAKE
+                terrains[ny][nx] = LAKE_FRESH
                 heights[ny][nx] = 0.3
                 cells[ny * width + nx] = {
                     "elevation": 0.3,
                     "moisture": 0.8,
-                    "terrain": LAKE,
+                    "terrain": LAKE_FRESH,
                 }
                 touched = True
         if touched:
             created += 1
+
+
+def _apply_lake_marsh(cells, terrains, width, height):
+    """湖泊外圈一圈陆地改为内陆淡水沼泽，体现湿地过渡。"""
+    for y in range(height):
+        for x in range(width):
+            if terrains[y][x] != LAKE_FRESH:
+                continue
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    nx, ny = x + dx, y + dy
+                    if not (0 <= nx < width and 0 <= ny < height):
+                        continue
+                    if terrains[ny][nx] not in LAND_TERRAINS:
+                        continue
+                    index = ny * width + nx
+                    terrains[ny][nx] = WETLAND_FRESH_MARSH
+                    cells[index] = {
+                        "elevation": 0.34,
+                        "moisture": 0.92,
+                        "terrain": WETLAND_FRESH_MARSH,
+                    }
+
+
+def _apply_settlements(cells, terrains, heights, width, height, seed):
+    """在低平临水处生成少量聚落，让人工地表在随机地图中可见。"""
+    rng = random.Random(seed + 1907)
+    candidates = []
+    for y in range(2, height - 2):
+        for x in range(2, width - 2):
+            if terrains[y][x] not in {
+                FLAT_DRY_FARMLAND,
+                FLAT_PADDY,
+                FLAT_STEPPE,
+                FLAT_MEADOW,
+            }:
+                continue
+            near_water = False
+            for dy in (-2, -1, 0, 1, 2):
+                for dx in (-2, -1, 0, 1, 2):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < width and 0 <= ny < height and terrains[ny][nx] in WATER_TERRAINS:
+                        near_water = True
+                        break
+                if near_water:
+                    break
+            if near_water:
+                candidates.append((x, y))
+
+    if not candidates:
+        return
+
+    rng.shuffle(candidates)
+    placed = 0
+    for x, y in candidates:
+        if placed >= 3:
+            break
+        if any(terrains[y][x] == code for code in (URBAN_RURAL_MIXED, URBAN_RESIDENTIAL_MID)):
+            continue
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                nx, ny = x + dx, y + dy
+                if not (0 <= nx < width and 0 <= ny < height):
+                    continue
+                if terrains[ny][nx] not in LAND_TERRAINS:
+                    continue
+                code = URBAN_RESIDENTIAL_MID if (dx == 0 and dy == 0) else URBAN_RURAL_MIXED
+                terrains[ny][nx] = code
+                cells[ny * width + nx] = {
+                    "elevation": round(heights[ny][nx], 4),
+                    "moisture": 0.5,
+                    "terrain": code,
+                }
+        placed += 1
 
 
 def _build_document(width, height, seed, mode, name="演示地图", parameters=None):
@@ -307,7 +467,7 @@ def _build_document(width, height, seed, mode, name="演示地图", parameters=N
 
     if mode == "blank":
         document["cells"] = [
-            {"elevation": 0.5, "moisture": 0.5, "terrain": PLAIN}
+            {"elevation": 0.5, "moisture": 0.5, "terrain": DEFAULT_TERRAIN}
             for _ in range(width * height)
         ]
         return document
@@ -388,6 +548,8 @@ def _build_document(width, height, seed, mode, name="演示地图", parameters=N
         int(params.get("lake_count", 0)),
         seed,
     )
+    _apply_lake_marsh(cells, terrains, width, height)
+    _apply_settlements(cells, terrains, heights, width, height, seed)
 
     document["cells"] = cells
     document["features"] = _build_features(

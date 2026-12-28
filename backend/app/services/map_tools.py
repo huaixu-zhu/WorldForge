@@ -11,33 +11,18 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
+from app.core.terrain import (
+    LAND_TERRAINS as LAND_TERRAIN_CODES,
+    TERRAIN_CODES,
+    WATER_TERRAINS,
+    terrain_profile,
+)
 from app.schemas.map import MapDocument
 
 MAX_TOTAL_CELLS = 262_144
 
-LAND_TERRAIN = Literal[
-    "plain",
-    "hill",
-    "mountain",
-    "high_mountain",
-    "forest",
-    "grassland",
-    "desert",
-    "snow",
-]
-ANY_TERRAIN = Literal[
-    "deep_ocean",
-    "shallow_ocean",
-    "plain",
-    "hill",
-    "mountain",
-    "high_mountain",
-    "forest",
-    "grassland",
-    "desert",
-    "snow",
-    "lake",
-]
+LAND_TERRAIN = Literal[*sorted(LAND_TERRAIN_CODES)]
+ANY_TERRAIN = Literal[*TERRAIN_CODES]
 Region = Literal[
     "north",
     "south",
@@ -53,19 +38,7 @@ Region = Literal[
 
 DESTRUCTIVE_TOOLS = {"generate_map"}
 
-TERRAIN_PROFILE = {
-    "deep_ocean": (0.15, 0.8),
-    "shallow_ocean": (0.34, 0.8),
-    "plain": (0.5, 0.5),
-    "hill": (0.66, 0.5),
-    "mountain": (0.8, 0.4),
-    "high_mountain": (0.9, 0.35),
-    "forest": (0.55, 0.78),
-    "grassland": (0.5, 0.6),
-    "desert": (0.45, 0.18),
-    "snow": (0.88, 0.5),
-    "lake": (0.32, 0.8),
-}
+TERRAIN_PROFILE = {code: terrain_profile(code) for code in TERRAIN_CODES}
 
 
 class ToolError(Exception):
@@ -147,12 +120,12 @@ TOOL_DEFINITIONS = [
                     "north_terrain": {
                         "type": "string",
                         "enum": list(LAND_TERRAIN.__args__),
-                        "description": "让地图北半部更偏向该地形，例如 mountain",
+                        "description": "让地图北半部更偏向该地物，例如 land_mountain_mid",
                     },
                     "south_terrain": {
                         "type": "string",
                         "enum": list(LAND_TERRAIN.__args__),
-                        "description": "让地图南半部更偏向该地形，例如 forest",
+                        "description": "让地图南半部更偏向该地物，例如 land_forest_broadleaf",
                     },
                 },
                 "required": [],
@@ -166,8 +139,9 @@ TOOL_DEFINITIONS = [
             "description": (
                 "修改当前地图的局部地形，不重新生成整张地图。"
                 "用户说“将北方山脉向西延伸”时，使用 operation=extend、"
-                "region=west 或 northwest、terrain=mountain、source_terrain=mountain。"
-                "replace 表示把区域内地表替换为目标地形；extend 表示从已有 source_terrain "
+                "region=west 或 northwest、terrain=land_mountain_mid、"
+                "source_terrain=land_mountain_mid。"
+                "replace 表示把区域内地表替换为目标地物；extend 表示从已有 source_terrain "
                 "向该区域扩张。"
             ),
             "parameters": {
@@ -270,7 +244,10 @@ def summarize_map(document: dict) -> dict:
     counts = Counter(cell["terrain"] for cell in cells)
 
     lake_cells = {
-        index for index, cell in enumerate(cells) if cell.get("terrain") == "lake"
+        index
+        for index, cell in enumerate(cells)
+        if cell.get("terrain")
+        in {"water_inland_lake_fresh", "water_inland_lake_saline", "water_inland_reservoir"}
     }
     lake_regions = 0
     while lake_cells:
@@ -299,7 +276,14 @@ def summarize_map(document: dict) -> dict:
         "seed": document.get("generation", {}).get("seed"),
         "mode": document.get("generation", {}).get("mode"),
         "terrain_counts": dict(counts),
-        "lake_cells": counts.get("lake", 0),
+        "lake_cells": sum(
+            counts.get(code, 0)
+            for code in (
+                "water_inland_lake_fresh",
+                "water_inland_lake_saline",
+                "water_inland_reservoir",
+            )
+        ),
         "lake_regions": lake_regions,
         "feature_counts": dict(feature_counts),
         "features": [
@@ -461,9 +445,7 @@ def _modify_terrain(args: ModifyTerrainArgs, document: dict) -> ToolOutcome:
                     cell = cells[ny * width + nx]
                     if cell["terrain"] == target:
                         continue
-                    if target not in {"deep_ocean", "shallow_ocean", "lake"} and cell[
-                        "terrain"
-                    ] in {"deep_ocean", "shallow_ocean", "lake"}:
+                    if target not in WATER_TERRAINS and cell["terrain"] in WATER_TERRAINS:
                         continue
                     _set_cell(cell, target)
                     next_frontier.append((nx, ny))
@@ -480,9 +462,7 @@ def _modify_terrain(args: ModifyTerrainArgs, document: dict) -> ToolOutcome:
                 cell = cells[index]
                 if cell["terrain"] == target:
                     continue
-                if target not in {"deep_ocean", "shallow_ocean", "lake"} and cell[
-                    "terrain"
-                ] in {"deep_ocean", "shallow_ocean", "lake"}:
+                if target not in WATER_TERRAINS and cell["terrain"] in WATER_TERRAINS:
                     continue
                 _set_cell(cell, target)
                 changed += 1
